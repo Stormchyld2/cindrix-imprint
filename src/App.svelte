@@ -6,7 +6,7 @@
   import reference from '../prototype/manuscript/reference.md?raw';
   import css from '../prototype/book.css?raw';
 
-  import { RotateCw, LayoutDashboard, BookOpen, FolderOpen, Plus, LibraryBig, PanelLeft, PanelRight, Save, SaveAll, FileDown, RefreshCw, FileText, Layers, ChevronRight, FilePlus, FolderPlus, Pencil, ArrowUp, ArrowDown, Trash2, GripVertical, TriangleAlert, Settings } from 'lucide-svelte';
+  import { Image as ImageIcon, RotateCw, LayoutDashboard, BookOpen, FolderOpen, Plus, LibraryBig, PanelLeft, PanelRight, Save, SaveAll, FileDown, RefreshCw, FileText, Layers, ChevronRight, FilePlus, FolderPlus, Pencil, ArrowUp, ArrowDown, Trash2, GripVertical, TriangleAlert, Settings } from 'lucide-svelte';
   import SourceEditor from './components/SourceEditor.svelte';
   import PdfViewer from './components/PdfViewer.svelte';
   import { renderDocument } from './lib/markdown-render';
@@ -15,7 +15,8 @@
   import { parseLayout, sectionClass, buildPreviewCss, type Layout, type SectionLayout } from './lib/layout';
   import { insertImage, moveImage, removeImage, imageMarkdown, blockEnd } from './lib/image-edit';
   import { PreviewScheduler, type ClickInfo, type PageAction, type Sel, type PreviewStatus } from './lib/preview-client';
-  import { sanitizeBookState, sanitizeWorkspace, type ViewState, type BookState, type WorkspaceState } from './lib/workspace-state';
+  import { sanitizeBookState, sanitizeWorkspace, sanitizeArtworkPrefs, DEFAULT_ARTWORK_PREFS, type ArtworkPrefs, type ViewState, type BookState, type WorkspaceState } from './lib/workspace-state';
+  import ArtworkLibrary, { type ArtItem, type Usage } from './components/ArtworkLibrary.svelte';
   import { tick, untrack } from 'svelte';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
@@ -28,7 +29,7 @@
   const rawSample = [title, chapter, reference];
 
   let book = $state<Book>(fixture as Book);
-  let appSettings = $state<{libraryRoot?:string|null;stylesheetDir?:string|null;defaultLayout?:unknown}>({});
+  let appSettings = $state<{libraryRoot?:string|null;stylesheetDir?:string|null;sharedArtworkDir?:string|null;defaultLayout?:unknown}>({});
   let layout = $derived<Layout>(parseLayout(book.layout ?? appSettings.defaultLayout));
   let sectionLayouts = $derived<SectionLayout[]>(book.sections.map(s => ({ type: s.type, columns: s.columns ?? undefined, start: s.start ?? undefined })));
   // What the editor holds (always "\n" line endings) and the baseline it is compared with to decide "dirty".
@@ -60,7 +61,7 @@
     if(index===-1) tab='CSS'; else {
       selected=index;tab='Markdown';
       // Show the start of this document in the pages (the preview keeps rendering the whole publication and is not re-rendered for this).
-      if(reveal) if(reveal) void tick().then(()=>{ if(view==='workspace'&&preview&&previewMode==='pages') void scheduler?.reveal({doc:index,line:1}); });
+      if(reveal) void tick().then(()=>{ if(view==='workspace'&&preview&&previewMode==='pages') void scheduler?.reveal({doc:index,line:1}); });
     }
   }
   function closeDocument(index:number) {
@@ -73,7 +74,7 @@
   function docName(index:number){return index===-1?'book.css':(book.sections[index].title||book.sections[index].path.split('/').at(-1)!);}
 
   let tab = $state<'Markdown' | 'CSS'>('Markdown');
-  let view = $state<'dashboard'|'workspace'|'publish'|'library'|'settings'>('dashboard');
+  let view = $state<'dashboard'|'workspace'|'publish'|'library'|'settings'|'artwork'>('dashboard');
   let sidebar = $state(true);
   let preview = $state(true);
   let pdfData = $state.raw<Uint8Array|null>(null);
@@ -125,7 +126,7 @@
       preview: previewPos, zoom: zoomMode, sidebar, previewOpen: preview, previewMode,
       libraryWidth: sidebar ? width('.workspace > .library') : null, previewWidth: preview ? width('.workspace > .preview') : null,
     };
-    workspace = { ...workspace, lastBook: root, books: { ...workspace.books, [book.id]: state } };
+    workspace = { ...workspace, lastBook: root, artwork: artPrefs, books: { ...workspace.books, [book.id]: state } };
     return workspace;
   }
   function flushWorkspaceState() {
@@ -155,7 +156,7 @@
   }
   async function restoreLastBook() {
     try {
-      workspace = sanitizeWorkspace(await invoke('load_workspace_state'));
+      workspace = sanitizeWorkspace(await invoke('load_workspace_state')); artPrefs = sanitizeArtworkPrefs(workspace.artwork);
       if (!workspace.lastBook || root) return;
       adopt(await invoke<Loaded>('reload_book', { root: workspace.lastBook }));
       say(`Reopened ${book.title}.`, 'info');
@@ -428,7 +429,7 @@
   let pageInfo = $state('');
   let pageError = $state('');
   let imageUrls = $state<Record<string,string>>({});
-  let artwork = $state<string[]>([]);
+  let artItems = $state<ArtItem[]>([]), sharedItems = $state<ArtItem[]>([]), artNote = $state(''), artPrefs = $state<ArtworkPrefs>({ ...DEFAULT_ARTWORK_PREFS });
   let editors = $state<Record<number, SourceEditor | undefined>>({});
   let cssEditor = $state<SourceEditor | undefined>();
   const loadingImages = new Set<string>();
@@ -450,7 +451,79 @@
     }
     return imageUrls[key] ?? '';
   }
-  async function loadArtwork() { artwork = root ? (await invoke<string[]>('list_artwork', { root }).catch(() => [])) ?? [] : Object.keys(SAMPLE_ART); }
+  type Info = { path: string; size: number; modified: number };
+  const toItem = (i: Info, scope: 'book'|'shared', cats: Record<string,string>): ArtItem => ({ path: i.path, name: i.path.split('/').at(-1) ?? i.path, size: i.size, modified: i.modified, category: cats[i.path] ?? '', scope });
+  async function loadArtwork() {
+    if (!root) { artItems = Object.entries(SAMPLE_ART).map(([path, svg]) => toItem({ path, size: svg.length, modified: 0 }, 'book', {})); sharedItems = []; return; }
+    try {
+      const [list, cats] = await Promise.all([invoke<Info[]>('artwork_list', { root }), invoke<Record<string,string>>('artwork_meta_read', { root }).catch(() => ({}))]);
+      artItems = list.map(i => toItem(i, 'book', cats)); artNote = '';
+    } catch (error) { artItems = []; artNote = `The publication's artwork folder could not be read: ${error}`; }
+    if (appSettings.sharedArtworkDir) {
+      try {
+        const [list, cats] = await Promise.all([invoke<Info[]>('shared_artwork_list'), invoke<Record<string,string>>('artwork_meta_read', { root: null }).catch(() => ({}))]);
+        sharedItems = list.map(i => toItem(i, 'shared', cats));
+      } catch (error) { sharedItems = []; artNote = String(error); }
+    } else sharedItems = [];
+  }
+  // Usage of each publication picture: how many placements, in which documents (scanned from the Markdown, which is authoritative).
+  const artUsage = $derived.by(() => {
+    const out: Record<string, Usage> = {};
+    book.sections.forEach((s, i) => {
+      for (const m of (drafts[i] ?? '').matchAll(IMAGE_RE)) { const u = out[m[2]] ?? (out[m[2]] = { count: 0, docs: [] }); u.count++; const name = s.title || s.path.split('/').at(-1) || s.path; if (!u.docs.includes(name)) u.docs.push(name); }
+    });
+    return out;
+  });
+  const artMissing = $derived(root ? Object.keys(artUsage).filter(p => p.startsWith('artwork/') && !artItems.some(i => i.path === p)) : []);
+  const sharedUrls: Record<string,string> = $state({});
+  function artThumb(i: ArtItem): string {
+    if (i.scope === 'book') return resolveImage(i.path);
+    if (sharedUrls[i.path] === undefined) { sharedUrls[i.path] = ''; invoke<number[]>('shared_artwork_read', { path: i.path }).then(b => { const ext = i.path.split('.').at(-1)!.toLowerCase(); sharedUrls[i.path] = URL.createObjectURL(new Blob([new Uint8Array(b)], { type: ext === 'svg' ? 'image/svg+xml' : `image/${ext === 'jpg' ? 'jpeg' : ext}` })); }).catch(() => {}); }
+    return sharedUrls[i.path] ?? '';
+  }
+  function setArtPrefs(p: Partial<ArtworkPrefs>) { artPrefs = { ...artPrefs, ...p }; scheduleWorkspaceSave(); }
+  async function artImport(files: File[]) {
+    if (artPrefs.scope === 'shared') {
+      let n = 0, dup = 0;
+      for (const f of files) { try { const r = await invoke<{path:string;duplicate:boolean}>('shared_artwork_import', { name: f.name, bytes: Array.from(new Uint8Array(await f.arrayBuffer())) }); r.duplicate ? dup++ : n++; } catch (error) { say(String(error), 'error'); } }
+      await loadArtwork(); artNote = `Imported ${n} file${n === 1 ? '' : 's'} into the shared library${dup ? `; ${dup} already there` : ''}.`; return;
+    }
+    if (!root) { artNote = 'Open or create a book to import artwork into its artwork/ folder. The sample workspace has two built-in sample pictures.'; return; }
+    const before = artItems.length; await importImages(files); await loadArtwork();
+    artNote = `${artItems.length - before} new file${artItems.length - before === 1 ? '' : 's'} added to artwork/${files.length - (artItems.length - before) > 0 ? `; ${files.length - (artItems.length - before)} identical to a file already there, so the existing one is used` : ''}.`;
+  }
+  async function setCategory(i: ArtItem, c: string) {
+    const list = i.scope === 'shared' ? sharedItems : artItems; const cats: Record<string,string> = {};
+    for (const x of list) { const v = x.path === i.path ? c.trim() : x.category; if (v) cats[x.path] = v; }
+    try { await invoke('artwork_meta_write', { root: i.scope === 'book' ? root : null, categories: cats }); await loadArtwork(); } catch (error) { say(String(error), 'error'); }
+  }
+  // Deleting and replacing are explicit and always say what they affect. Deleting moves the file to .imprint-trash/ (never purged).
+  let artConfirm = $state<null|{title:string;lines:string[];confirm:string;run:()=>Promise<void>|void}>(null);
+  function askDelete(i: ArtItem) {
+    const u = i.scope === 'book' ? artUsage[i.path] : undefined;
+    const lines = [u?.count ? `This picture is placed ${u.count} time${u.count === 1 ? '' : 's'} in: ${u.docs.join(', ')}. Those places will show a "missing artwork" notice until you replace or remove the placements.` : 'It is not used in any document.', i.scope === 'shared' ? 'Publications that already copied it keep their own copy.' : 'The file is moved to the .imprint-trash folder inside the publication, so it can be restored by moving it back.'];
+    artConfirm = { title: `Delete ${i.name}?`, lines, confirm: u?.count ? 'Delete anyway' : 'Delete', run: async () => {
+      try { await invoke(i.scope === 'book' ? 'artwork_trash' : 'shared_artwork_trash', i.scope === 'book' ? { root, path: i.path } : { path: i.path }); await loadArtwork(); say(`${i.name} moved to the trash folder.`, 'ok'); } catch (error) { say(String(error), 'error'); } } };
+  }
+  let replaceFrom = $state<ArtItem | null>(null);
+  function applyReplace(from: ArtItem, to: ArtItem) {
+    const u = artUsage[from.path]; const docs = book.sections.map((_, i) => i).filter(i => (drafts[i] ?? '').includes(`](${from.path})`));
+    artConfirm = { title: `Use ${to.name} instead of ${from.name}?`, lines: [u?.count ? `${u.count} placement${u.count === 1 ? ' is' : 's are'} in: ${u.docs.join(', ')}. Their size and formatting are kept.` : 'No document uses it yet, so nothing changes.', `${from.name} itself is not deleted.`], confirm: 'Replace usages', run: () => {
+      for (const i of docs) { const next = drafts[i].split(`](${from.path})`).join(`](${to.path})`); const ed = editors[i]; if (ed) ed.applyText(next); else drafts[i] = next; }
+      say(`${docs.length} document${docs.length === 1 ? '' : 's'} now use ${to.name}.`, 'ok'); } };
+  }
+  async function pickFor(item: ArtItem) { // item may be shared: copy it into the publication first
+    if (item.scope === 'shared') {
+      try { const r = await invoke<{path:string;duplicate:boolean}>('shared_artwork_use', { root, path: item.path }); await loadArtwork(); return artItems.find(x => x.path === r.path) ?? toItem({ path: r.path, size: item.size, modified: item.modified }, 'book', {}); }
+      catch (error) { say(String(error), 'error'); return null; }
+    }
+    return item;
+  }
+  async function chooseSharedFolder() {
+    const dir = await invoke<string | null>('choose_folder', { title: 'Choose the shared Artwork Library folder' }).catch(() => null); if (!dir) return;
+    try { appSettings = await invoke('save_app_settings', { patch: { sharedArtworkDir: dir } }); await loadArtwork(); say(`Shared Artwork Library: ${dir}`, 'ok'); } catch (error) { say(String(error), 'error'); }
+  }
+  async function clearSharedFolder() { try { appSettings = await invoke('save_app_settings', { patch: { sharedArtworkDir: null } }); setArtPrefs({ scope: 'book' }); await loadArtwork(); say('Shared Artwork Library cleared. Publications keep their own artwork.', 'ok'); } catch (error) { say(String(error), 'error'); } }
   $effect(() => { void root; imageUrls = {}; loadingImages.clear(); void loadArtwork(); });
   function previewCss() { return buildPreviewCss(layout, sectionLayouts, stylesheet, baseCss + '\n'); }
   function bookBody() {
@@ -526,13 +599,15 @@
   let aLibNote = $state('');
   function openAL(doc:number, mode:'insert'|'replace'|'manage'='insert', highlight?:string) { aLib = { mode, doc, highlight }; aLibNote = ''; void loadArtwork(); }
   async function alImport(files:File[]) {
+    if (artPrefs.scope === 'shared') { await artImport(files); return; }
     if (!root) { aLibNote = 'Open or create a book to import artwork into its artwork/ folder. The sample workspace has two built-in sample pictures.'; return; }
     const paths = await importImages(files); await loadArtwork();
     aLibNote = paths.length ? `Imported ${paths.length} file${paths.length === 1 ? '' : 's'} into artwork/.` : 'Nothing was imported.';
   }
-  async function alPick(path:string) {
-    const lib = aLib; if (!lib) return; aLib = null;
-    if (lib.mode === 'manage') return;
+  async function alPick(item:ArtItem) {
+    const lib = aLib; if (!lib) return;
+    if (lib.mode === 'manage') { aLib = null; return; }
+    const local = await pickFor(item); if (!local) return; const path = local.path; aLib = null;
     if (lib.mode === 'insert') {
       const ed = editors[lib.doc]; if (!ed) return;
       selectDocument(lib.doc, false); tab = 'Markdown'; await tick();
@@ -607,13 +682,13 @@
   }
   async function importImages(files: File[]): Promise<string[]> {
     if (!root) { say('Open or create a book before adding images.', 'warn'); return []; }
-    const paths: string[] = [];
+    const paths: string[] = [], dups: string[] = [];
     for (const f of files) {
       if (f.size > 20 * 1024 * 1024) { say(`${f.name} is larger than 20 MB and was skipped.`, 'warn'); continue; }
-      try { paths.push(await invoke<string>('import_image', { root, name: f.name, bytes: Array.from(new Uint8Array(await f.arrayBuffer())) })); }
+      try { const r = await invoke<{path:string;duplicate:boolean}>('artwork_import', { root, name: f.name, bytes: Array.from(new Uint8Array(await f.arrayBuffer())) }); paths.push(r.path); if (r.duplicate) dups.push(r.path); }
       catch (error) { say(String(error), 'error'); }
     }
-    if (paths.length) { say(`Copied into the book: ${paths.join(', ')} (the original files are unchanged).`, 'ok'); void loadArtwork(); }
+    if (paths.length) { say(`Copied into the book: ${paths.join(', ')} (the original files are unchanged).${dups.length ? ` ${dups.length} identical to a picture already in artwork/, so the existing file is used.` : ''}`, 'ok'); void loadArtwork(); }
     return paths;
   }
 
@@ -655,6 +730,7 @@
     <button class:active={view==='dashboard'} onclick={()=>view='dashboard'}><LayoutDashboard size={17}/> Dashboard</button>
     <button class:active={view==='library'} onclick={openLibrary}><LibraryBig size={17}/> Library</button>
     <button class:active={view==='workspace'} onclick={()=>view='workspace'}><BookOpen size={17}/> Workspace</button>
+    <button class:active={view==='artwork'} onclick={()=>{view='artwork';void loadArtwork();}}><ImageIcon size={17}/> Artwork</button>
     <button class:active={view==='publish'} onclick={()=>view='publish'}><Layers size={17}/> Publishing</button>
     <button class:active={view==='settings'} onclick={()=>view='settings'}><Settings size={17}/> Settings</button>
   </nav>
@@ -707,6 +783,11 @@
       {@render librarySection()}
     </div>
   </main>
+{:else if view==='artwork'}
+  <main class="dashboard"><div class="art-view"><div class="eyebrow">MEDIA</div><h1>Artwork Library</h1>
+    <ArtworkLibrary items={artPrefs.scope==='shared'?sharedItems:artItems} scope={artPrefs.scope} hasShared={!!appSettings.sharedArtworkDir} prefs={artPrefs} usage={artUsage} missing={artMissing} mode="browse" thumb={artThumb} note={artNote} canImport={artPrefs.scope==='shared'||!!root}
+      onscope={(sc)=>setArtPrefs({scope:sc})} onprefs={setArtPrefs} onpick={()=>{}} onimport={(f)=>void artImport(f)} ondelete={askDelete} onreplace={(i)=>replaceFrom=i} oncategory={(i,c)=>void setCategory(i,c)}/>
+  </div></main>
 {:else if view==='settings'}
   <main class="dashboard"><div class="dashboard-inner"><div class="eyebrow">CONFIGURATION</div><h1>Settings</h1><p class="lede">{book.title}</p>
   <div class="publish-grid">
@@ -733,6 +814,10 @@
       <p class="muted">{appSettings.stylesheetDir ?? 'No folder chosen'}</p>
       <div class="toolbar"><button onclick={chooseStyleFolder}><FolderOpen size={15}/> Choose folder</button><button disabled={!appSettings.stylesheetDir} onclick={()=>void refreshStyles()}><RefreshCw size={15}/> Refresh</button><button disabled={!appSettings.stylesheetDir} onclick={clearStyleFolder}>Clear</button></div>
       {#if libraryStyles.length}<ul class="muted">{#each libraryStyles as st}<li>{st.name}</li>{/each}</ul>{:else if appSettings.stylesheetDir}<p class="muted">No .css files found in that folder.</p>{/if}
+    </section>
+    <section><h2>Artwork storage</h2><p class="muted">Each publication keeps its own pictures in its artwork/ folder, so it stays complete when moved to another computer. Optionally choose a shared folder of reusable pictures (logos, maps, decorations); a picture is copied into the publication when you use it.</p>
+      <p class="muted">{appSettings.sharedArtworkDir ?? 'No shared folder chosen'}</p>
+      <div class="toolbar"><button onclick={chooseSharedFolder}><FolderOpen size={15}/> Choose shared folder</button><button disabled={!appSettings.sharedArtworkDir} onclick={clearSharedFolder}>Clear</button></div>
     </section>
     <section><h2>Application defaults</h2><p class="muted">Used by publications that have no layout of their own.</p>
       <label>Columns<select value={String(parseLayout(appSettings.defaultLayout).columns)} onchange={(e)=>void saveDefaultLayout({columns:Number(e.currentTarget.value)===2?2:1})}><option value="1">One column</option><option value="2">Two columns</option></select></label>
@@ -797,9 +882,7 @@
       {/each}
       </ul>
       <div class="section-label">ARTWORK</div>
-      {#if !root}<p class="muted">Open a book to use artwork.</p>
-      {:else if !artwork.length}<p class="muted">Drop images onto the editor to copy them into artwork/.</p>
-      {:else}<div class="art-grid">{#each artwork as path (path)}{@const url=resolveImage(path)}<div class="art" draggable="true" title={`${path} - drag into the editor`} ondragstart={(e)=>{e.dataTransfer?.setData('text/x-imprint-artwork',path);e.dataTransfer?.setData('text/plain',path);}}>{#if url}<img src={url} alt={path.split('/').at(-1)}>{/if}<span>{path.split('/').at(-1)}</span></div>{/each}</div>{/if}
+      <button class="tree" aria-label="Open the Artwork Library" onclick={()=>{view='artwork';void loadArtwork();}}><ImageIcon size={15}/><span class="label">Artwork Library…</span></button>
       <div class="section-label">PRESENTATION</div>
       <button class="tree" class:active={tab === 'CSS'} onclick={() => selectDocument(-1)}>◈ Book stylesheet{#if documentDirty(-1)}<span class="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes">●</span>{/if}</button>
       <p class="muted">{root || "Bundled sample · open a book folder"}</p>
@@ -897,15 +980,28 @@
 {#if aLib}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div class="modal-backdrop" role="presentation" onkeydown={(e)=>{if(e.key==='Escape')aLib=null;}}>
-    <div class="modal library" role="dialog" aria-modal="true" aria-labelledby="lib-title">
-      <h2 id="lib-title">Artwork Library{aLib.mode==='insert'?' - choose artwork to insert':aLib.mode==='replace'?' - choose replacement artwork':''}</h2>
-      <p class="muted">{aLib.mode==='manage'?"The files in this publication's artwork/ folder. Removing a picture from a page never deletes its file.":'Pick a picture, or import new files into artwork/.'}</p>
-      {#if !artwork.length}<p class="muted">No artwork yet.</p>{/if}
-      <div class="art-grid library-grid">{#each artwork as path (path)}{@const url=resolveImage(path)}
-        <button class="art lib-item" class:highlight={aLib.highlight===path} data-path={path} title={path} onclick={()=>void alPick(path)}>{#if url}<img src={url} alt={path.split('/').at(-1)}>{/if}<span>{path.split('/').at(-1)}</span></button>{/each}</div>
-      {#if aLibNote}<p class="muted" role="status">{aLibNote}</p>{/if}
-      <div class="toolbar"><label class="file-btn">Import images…<input type="file" accept="image/*" multiple aria-label="Import images" onchange={(e)=>{void alImport([...(e.currentTarget.files??[])]);e.currentTarget.value='';}}></label><span class="spacer"></span><button onclick={()=>aLib=null}>{aLib.mode==='manage'?'Close':'Cancel'}</button></div>
+    <div class="modal library" role="dialog" aria-modal="true" aria-label="Artwork Library">
+      <ArtworkLibrary items={artPrefs.scope==='shared'?sharedItems:artItems} scope={artPrefs.scope} hasShared={!!appSettings.sharedArtworkDir} prefs={artPrefs} usage={artUsage} missing={[]} mode={aLib.mode==='replace'?'replace':aLib.mode==='insert'?'insert':'browse'} thumb={artThumb} note={aLibNote||artNote} canImport={artPrefs.scope==='shared'||!!root||true}
+        onscope={(sc)=>setArtPrefs({scope:sc})} onprefs={setArtPrefs} onpick={(i)=>void alPick(i)} onimport={(f)=>void alImport(f)} ondelete={askDelete} onreplace={(i)=>{aLib=null;replaceFrom=i;}} oncategory={(i,c)=>void setCategory(i,c)} onclose={()=>aLib=null}/>
     </div>
+  </div>
+{/if}
+{#if replaceFrom}
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div class="modal-backdrop" role="presentation" onkeydown={(e)=>{if(e.key==='Escape')replaceFrom=null;}}>
+    <div class="modal library" role="dialog" aria-modal="true" aria-label="Choose replacement artwork">
+      <h2>Replace {replaceFrom.name}</h2>
+      <ArtworkLibrary items={artItems.filter(i=>i.path!==replaceFrom!.path)} scope="book" hasShared={false} prefs={artPrefs} usage={artUsage} missing={[]} mode="replace" thumb={artThumb} note="" canImport={false}
+        onscope={()=>{}} onprefs={setArtPrefs} onpick={(to)=>{const f=replaceFrom!;replaceFrom=null;applyReplace(f,to);}} onimport={()=>{}} ondelete={()=>{}} onreplace={()=>{}} oncategory={()=>{}} onclose={()=>replaceFrom=null}/>
+    </div>
+  </div>
+{/if}
+{#if artConfirm}
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div class="modal-backdrop" role="presentation" onkeydown={(e)=>{if(e.key==='Escape')artConfirm=null;}}>
+    <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="ac-title"><h2 id="ac-title">{artConfirm.title}</h2>
+      {#each artConfirm.lines as l}<p>{l}</p>{/each}
+      <div class="toolbar"><button onclick={()=>artConfirm=null}>Cancel</button><button class="danger" onclick={async()=>{const c=artConfirm!;artConfirm=null;await c.run();}}>{artConfirm.confirm}</button></div></div>
   </div>
 {/if}
 {#if dialog}

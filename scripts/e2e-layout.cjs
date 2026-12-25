@@ -29,7 +29,7 @@ const fail = []; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m)
     window.__calls = [];
     window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (cmd, a) => { window.__calls.push(cmd); switch (cmd) {
       case 'open_book': return { book, drafts: docs, stylesheet: '@page{size:letter;margin:0.75in}body{font:10.5pt/1.4 serif}h1,h2{break-after:avoid}h1{column-span:all}table{width:100%;border-collapse:collapse}th,td{border:1px solid #888;padding:3pt}th{background:#dde}', root: '/b', manifest: '{}' };
-      case 'list_artwork': return Object.keys(files); case 'read_artwork': return files[a.path]; case 'external_changes': return []; default: return null; } } };
+      case 'list_artwork': return Object.keys(files); case 'artwork_list': return Object.keys(files).map((path) => ({ path, size: 1, modified: 0 })); case 'artwork_meta_read': return {}; case 'read_artwork': return files[a.path]; case 'external_changes': return []; default: return null; } } };
   }, { bytes, docs });
   await page.goto('http://127.0.0.1:4173/');
   await page.getByRole('button', { name: /Open book/ }).first().click();

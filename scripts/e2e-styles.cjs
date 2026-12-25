@@ -21,7 +21,7 @@ const fail = []; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m)
       case 'choose_folder': return '/css';
       case 'list_stylesheets': return Object.keys(window.__files).map((name) => ({ name, bytes: window.__files[name].length }));
       case 'read_stylesheet': if (!(a.name in window.__files)) throw new Error(a.name + ' was not found in ' + a.dir); return window.__files[a.name];
-      case 'list_artwork': case 'external_changes': return []; case 'load_workspace_state': return null; default: return null; } } };
+      case 'artwork_list': case 'artwork_meta_read': case 'list_artwork': case 'external_changes': return []; case 'load_workspace_state': return null; default: return null; } } };
   }, { docs });
   await page.goto('http://127.0.0.1:4173/'); await page.evaluate(() => localStorage.clear());
   await page.getByRole('button', { name: /Open book/ }).first().click();

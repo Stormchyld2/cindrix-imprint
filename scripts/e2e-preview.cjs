@@ -25,8 +25,8 @@ if (process.env.PROBE) { const [para, attrs] = process.env.PROBE.split('|'); con
     const book = { schemaVersion: 1, id: 't', title: 'T', css: 'book.css', sections: [{ path: 'manuscript/chapters/01.md', type: 'chapter', title: 'One' }] };
     window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (cmd, a) => { window.__calls.push(cmd); switch (cmd) {
       case 'open_book': return { book, drafts: [doc], stylesheet: '@page{size:letter;margin:0.75in}body{font:11pt/1.35 serif}h1,h2{break-after:avoid}', root: '/b', manifest: '{}' };
-      case 'list_artwork': return Object.keys(files); case 'read_artwork': return files[a.path];
-      case 'import_image': files['artwork/' + a.name] = a.bytes; return 'artwork/' + a.name; case 'save_source': window.__saved = a.content; return { path: '/b/' + a.path, bytes: a.content.length }; case 'external_changes': return []; default: return null; } } };
+      case 'list_artwork': return Object.keys(files); case 'artwork_list': return Object.keys(files).map((path) => ({ path, size: 1, modified: 0 })); case 'artwork_meta_read': return {}; case 'read_artwork': return files[a.path];
+      case 'import_image': files['artwork/' + a.name] = a.bytes; return 'artwork/' + a.name; case 'artwork_import': files['artwork/' + a.name] = a.bytes; return { path: 'artwork/' + a.name, duplicate: false }; case 'save_source': window.__saved = a.content; return { path: '/b/' + a.path, bytes: a.content.length }; case 'external_changes': return []; default: return null; } } };
   }, { bytes, doc });
   await page.goto('http://127.0.0.1:4173/');
   await page.getByRole('button', { name: /Open book/ }).first().click();

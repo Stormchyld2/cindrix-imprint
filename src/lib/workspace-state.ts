@@ -13,7 +13,14 @@ export interface BookState {
   sidebar: boolean; previewOpen: boolean; previewMode: 'pages' | 'pdf';
   libraryWidth: number | null; previewWidth: number | null;
 }
-export interface WorkspaceState { version: 1; lastBook: string | null; books: Record<string, BookState>; }
+export interface ArtworkPrefs { view: 'grid' | 'list'; sort: 'name' | 'newest' | 'size' | 'usage'; filter: 'all' | 'used' | 'unused'; scope: 'book' | 'shared'; }
+export const DEFAULT_ARTWORK_PREFS: ArtworkPrefs = { view: 'grid', sort: 'name', filter: 'all', scope: 'book' };
+export function sanitizeArtworkPrefs(raw: unknown): ArtworkPrefs {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const pick = <T extends string>(v: unknown, ok: readonly T[], d: T): T => (ok as readonly unknown[]).includes(v) ? (v as T) : d;
+  return { view: pick(r.view, ['grid', 'list'] as const, 'grid'), sort: pick(r.sort, ['name', 'newest', 'size', 'usage'] as const, 'name'), filter: pick(r.filter, ['all', 'used', 'unused'] as const, 'all'), scope: pick(r.scope, ['book', 'shared'] as const, 'book') };
+}
+export interface WorkspaceState { version: 1; lastBook: string | null; books: Record<string, BookState>; artwork?: ArtworkPrefs; }
 export const EMPTY_STATE: WorkspaceState = { version: 1, lastBook: null, books: {} };
 
 const num = (v: unknown, lo: number, hi: number, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback);
@@ -43,7 +50,7 @@ export function sanitizeWorkspace(raw: unknown): WorkspaceState {
   if (!raw || typeof raw !== 'object') return { ...EMPTY_STATE, books: {} };
   const r = raw as Record<string, unknown>;
   const books: Record<string, unknown> = r.books && typeof r.books === 'object' ? (r.books as Record<string, unknown>) : {};
-  return { version: 1, lastBook: typeof r.lastBook === 'string' && r.lastBook ? r.lastBook : null, books: books as Record<string, BookState> };
+  return { version: 1, lastBook: typeof r.lastBook === 'string' && r.lastBook ? r.lastBook : null, books: books as Record<string, BookState>, artwork: sanitizeArtworkPrefs(r.artwork) };
 }
 /** Moves remembered state from a renamed document's old path to its new one. */
 export function renameDocState(state: BookState, from: string, to: string): BookState {

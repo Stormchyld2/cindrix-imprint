@@ -219,7 +219,11 @@ pub fn update_manifest_inner(root: &str, expected: &str, patch: &serde_json::Val
         let gap = l["columnGap"].as_str().unwrap_or("0.3in");
         let start = l["chapterStart"].as_str().unwrap_or("page");
         if !(columns == 1 || columns == 2) || !valid_gap(gap) || !(start == "page" || start == "continuous") { return Err("Invalid layout".into()); }
-        manifest["layout"] = serde_json::json!({"columns":columns,"columnGap":gap,"columnRule":l["columnRule"].as_bool().unwrap_or(false),"chapterStart":start});
+        let size = l["pageSize"].as_str().unwrap_or("");
+        if !["", "letter", "a4", "a5", "legal", "6x9"].contains(&size) { return Err("Invalid layout".into()); }
+        let margin = l["margin"].as_f64();
+        if margin.is_some_and(|m| !(0.25..=2.0).contains(&m)) { return Err("Invalid layout".into()); }
+        manifest["layout"] = serde_json::json!({"columns":columns,"columnGap":gap,"columnRule":l["columnRule"].as_bool().unwrap_or(false),"chapterStart":start,"pageSize":size,"margin":margin});
     }
     if let Some(c) = patch.get("stylesheet") {
         if c.is_null() || c.as_str() == Some("default") { manifest["stylesheet"] = serde_json::json!("default"); }
@@ -420,7 +424,7 @@ pub fn open_library_book(root:String, book_root:String) -> Result<Loaded,String>
 // ---- Remembered library location: an ordinary settings.json file in the app's config folder. ----
 #[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct Settings { #[serde(default)] pub library_root: Option<String>, #[serde(default)] pub stylesheet_dir: Option<String>, #[serde(default)] pub default_layout: Option<serde_json::Value> }
+pub struct Settings { #[serde(default)] pub shared_artwork_dir: Option<String>, #[serde(default)] pub library_root: Option<String>, #[serde(default)] pub stylesheet_dir: Option<String>, #[serde(default)] pub default_layout: Option<serde_json::Value> }
 fn settings_file(dir: &Path) -> PathBuf { dir.join("settings.json") }
 pub fn read_settings(dir: &Path) -> Settings {
     fs::read_to_string(settings_file(dir)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
@@ -480,6 +484,8 @@ pub async fn create_collection(author:String,page_size:String) -> Result<Option<
     Ok(Some(CollectionResult {library:scan_library(&root)?,created,errors}))
 }
 
+/// Fails unless `root` is a publication folder (has a readable book.json).
+pub fn check_book(root: &Path) -> Result<(), String> { read_book(root).map(|_| ()) }
 const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
 fn is_image(name: &str) -> bool { Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str())) }
 /// Copies dropped image bytes into the book's `artwork/` folder and returns the book-relative path. Never overwrites an existing file.
@@ -777,7 +783,7 @@ mod tests {
         assert_eq!(on_disk["sections"][1]["columns"], 1);
         assert_eq!(on_disk["author"], "Author", "unrelated manifest fields are kept");
         // invalid values are rejected and change nothing
-        for bad in [serde_json::json!({"layout":{"columns":3}}), serde_json::json!({"layout":{"columns":2,"columnGap":"url(x)"}}), serde_json::json!({"stylesheet":{"library":"../x.css"}}), serde_json::json!({"stylesheet":{"library":"x.txt"}}), serde_json::json!({"sections":[{"index":99,"columns":1}]})] {
+        for bad in [serde_json::json!({"layout":{"columns":3}}), serde_json::json!({"layout":{"columns":1,"pageSize":"huge"}}), serde_json::json!({"layout":{"columns":1,"margin":9}}), serde_json::json!({"layout":{"columns":2,"columnGap":"url(x)"}}), serde_json::json!({"stylesheet":{"library":"../x.css"}}), serde_json::json!({"stylesheet":{"library":"x.txt"}}), serde_json::json!({"sections":[{"index":99,"columns":1}]})] {
             assert!(update_manifest_inner(&loaded.root, &loaded.manifest, &bad).is_err(), "{bad}");
         }
         // clearing a document override and returning to the built-in stylesheet

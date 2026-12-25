@@ -1,3 +1,4 @@
+mod artwork;
 mod books;
 mod workspace;
 
@@ -49,6 +50,16 @@ pub fn run() {
             books::open_book,
             books::import_image,
             books::list_artwork,
+            artwork::artwork_list,
+            artwork::shared_artwork_list,
+            artwork::shared_artwork_read,
+            artwork::artwork_import,
+            artwork::shared_artwork_import,
+            artwork::shared_artwork_use,
+            artwork::artwork_trash,
+            artwork::shared_artwork_trash,
+            artwork::artwork_meta_read,
+            artwork::artwork_meta_write,
             books::read_artwork,
             books::reload_book,
             books::save_source,

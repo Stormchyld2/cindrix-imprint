@@ -36,6 +36,9 @@ pub fn save_settings_inner(dir: &Path, patch: &serde_json::Value) -> Result<serd
     if let Some(v) = patch.get("stylesheetDir") {
         settings.stylesheet_dir = match v.as_str() { Some(p) if Path::new(p).is_dir() => Some(p.to_string()), Some(p) if !p.is_empty() => return Err(format!("{p} is not a folder")), _ => None };
     }
+    if let Some(v) = patch.get("sharedArtworkDir") {
+        settings.shared_artwork_dir = match v.as_str() { Some(p) if Path::new(p).is_dir() => Some(p.to_string()), Some(p) if !p.is_empty() => return Err(format!("{p} is not a folder")), _ => None };
+    }
     if let Some(v) = patch.get("defaultLayout") {
         settings.default_layout = if v.is_null() { None } else {
             let columns = v["columns"].as_u64().unwrap_or(1);

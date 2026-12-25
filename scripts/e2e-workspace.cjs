@@ -16,7 +16,7 @@ const fail = []; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m)
       case 'load_workspace_state': return JSON.parse(localStorage.getItem('__ws') || 'null');
       case 'save_workspace_state': window.__saves++; localStorage.setItem('__ws', JSON.stringify(a.state)); return null;
       case 'export_draft': window.__draft = a; return '/tmp/' + a.name;
-      case 'list_artwork': return []; case 'external_changes': return []; case 'save_source': return { path: a.path, bytes: a.content.length }; default: return null; } } };
+      case 'artwork_list': case 'artwork_meta_read': case 'list_artwork': return []; case 'external_changes': return []; case 'save_source': return { path: a.path, bytes: a.content.length }; default: return null; } } };
   }, { docs });
   await page.goto('http://127.0.0.1:4173/');
   await page.evaluate(() => localStorage.removeItem('__ws'));

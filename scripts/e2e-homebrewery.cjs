@@ -16,7 +16,7 @@ const css0 = '@page{size:letter;margin:0.75in}body{font:11pt/1.35 serif}';
       window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (cmd, a) => { switch (cmd) {
         case 'open_book': return { book, drafts: [text], stylesheet: css, root: '/b', manifest: '{}' };
         case 'save_source': window.__saved[a.path] = a.content; return { path: '/b/' + a.path, bytes: a.content.length };
-        case 'list_artwork': case 'external_changes': return []; default: return null; } } };
+        case 'artwork_list': case 'artwork_meta_read': case 'list_artwork': case 'external_changes': return []; default: return null; } } };
     }, { text, css });
     await page.goto('http://127.0.0.1:4173/'); await page.getByRole('button', { name: /Open book/ }).first().click();
     await page.waitForFunction(() => /pages? ·/.test(document.querySelector('.page-info')?.textContent ?? ''), null, { timeout: 60000 });
@@ -35,7 +35,7 @@ const css0 = '@page{size:letter;margin:0.75in}body{font:11pt/1.35 serif}';
   const bounds = await frame(p).evaluate(() => [...document.querySelectorAll('.pagedjs_page')].every(el=>{const r=el.getBoundingClientRect();return r.left>=-1 && r.right<=innerWidth+1;}));
   check('preview remount and fit width', bounds);
   const base = await snap(p); console.log('baseline pages', base.pages, 'words', base.toks.length);
-  const insert = async (menu, label) => { await p.locator(`.editor-slot:not([hidden]) .format-toolbar button[aria-label="Insert snippet"]`).first().click(); await p.getByRole('menuitem', { name: new RegExp('^' + label) }).click(); await p.waitForTimeout(300); };
+  const insert = async (menu, label) => { if (menu === 'md') { await p.locator('.editor-slot:not([hidden]) .ribbon-tabs').getByRole('tab', { name: 'Insert' }).click(); await p.locator('.editor-slot:not([hidden]) .format-toolbar button[aria-label="Insert block"]').first().click(); } else await p.locator('.editor-slot:not([hidden]) .format-toolbar button[aria-label="Insert snippet"]').first().click(); await p.getByRole('menuitem', { name: new RegExp('^' + label) }).click(); await p.waitForTimeout(300); };
   // Markdown snippets through the real toolbar menu, placed in the middle of the text
   await p.locator('.editor-slot:not([hidden]) .cm-content').click(); await p.keyboard.press('Control+Home'); for (let i = 0; i < 8; i++) await p.keyboard.press('ArrowDown');
   await insert('md', 'Callout box'); await insert('md', 'Column break'); await insert('md', 'Sidebar');
