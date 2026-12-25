@@ -40,6 +40,15 @@ export function columnAwareFirstOverflowingChild(this: PagedLayoutLike, node: El
       if (el.dataset.rangeStartOverflow !== undefined) { skipRange = true; result = null; }
       if (el.dataset.rangeEndOverflow !== undefined) { skipRange = false; result = undefined; continue; }
       if (el.dataset.overflowTagged !== undefined) continue;
+      // Owner decision: \column advances to the next available column, and from the last column to the next page. Chromium
+      // honours the break only between columns; a break in the last column is turned into a break of the page here, by
+      // pushing whatever follows it to the next page.
+      if (el.classList.contains('column-break')) {
+        const holder = el.closest('.pagedjs_page_content > div') as HTMLElement | null, r0 = el.getClientRects()[0];
+        if (holder && r0 && getComputedStyle(holder).columnCount === '2' && Math.ceil(r0.left) >= bLeft + (bRight - bLeft) / 2 - 2) {
+          let next = el.nextElementSibling; if (next) return next;
+        }
+      }
     } else bottomMargin = parentBottomMargin;
     if (skipRange) continue;
     const rects = fragmentRects(child);

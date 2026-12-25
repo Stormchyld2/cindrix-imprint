@@ -17,7 +17,7 @@ const docs = [];
 docs.push('# Imprint Rulebook\n\nA genre-neutral test publication.\n');                                   // title page
 docs.push(`# Chapter One\n\n${para()}\n\n${para()}\n\n{{callout\n**Callout**\n\n${para(20)}\n}}\n\n${para()}\n\n\\column\n\n${para()}\n\n${table('COLT', 8)}\n\n${para()}\n\n![art](artwork/a.png){width=45 align=left}\n\n{{sidebar\n**Beside the art**\n\n${para(25)}\n}}\n\n![right](artwork/a.png){width=30 align=right}\n\n${table('SIDET', 6)}\n\n${para()}\n\n${para()}\n\n${para()}\n\n${para()}\n\n${para()}\n`);
 docs.push(`# Chapter Two\n\n${para()}\n\n{{full\n${table('FULLT', 70)}\n}}\n\n${para()}\n\n${table('LONGCOL', 45)}\n\n${para()}\n\n${para()}\n\n![wide](artwork/a.png){width=100 span=all}\n\n${para()}\n\n${para()}\n\n\\pagebreak\n\nAFTERBREAK ${para(30)}\n`);
-docs.push(`# Chapter Three (one column)\n\n${para(120)}\n\n${para(120)}\n\n${para(120)}\n\n${para(120)}\n\n${para(120)}\n\n${para(120)}\n`);
+docs.push(`# Chapter Three (one column)\n\n${para(120)}\n\n${para(120)}\n\n${para(120)}\n\n${para(120)}\n\n${para(120)}\n\n${para(120)}\n\n\\column\n\nONECOLBRK ${para(30)}\n`);
 const fail = []; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail.push(m); };
 (async () => {
   const b = await chromium.launch(); const page = await b.newPage({ viewport: { width: 1700, height: 1000 } });
@@ -44,7 +44,7 @@ const fail = []; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m)
       const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT); let left = 0, right = 0;
       for (let t; (t = w.nextNode());) {
         const txt = t.textContent; if (!txt.trim()) continue;
-        const re = /(W\d{5}|[A-Z]+\d{3}\b|AFTERBREAK)/g; let m;
+        const re = /(W\d{5}|[A-Z]+\d{3}\b|AFTERBREAK|ONECOLBRK)/g; let m;
         while ((m = re.exec(txt))) { const rg = document.createRange(); rg.setStart(t, m.index); rg.setEnd(t, m.index + m[0].length); const q = rg.getClientRects()[0]; if (!q) continue;
           const col = (q.left - cr.left) > cr.width / 2 - 4 ? 1 : 0; out.visual.push({ tok: m[0], page: pi, col, x: q.left - cr.left, y: q.top - cr.top, w: q.width }); out.tokens.push(m[0]); if (col) right++; else left++;
           if (q.bottom > cr.bottom + 2 || q.right > cr.right + 2 || q.left < cr.left - 2) out.clipped++; }
@@ -60,7 +60,7 @@ const fail = []; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m)
     return out;
   });
   const toks = r.tokens, srcW = []; const all = docs.join('\n');
-  for (const m of all.matchAll(/(W\d{5}|[A-Z]+\d{3}\b|AFTERBREAK)/g)) srcW.push(m[0]);
+  for (const m of all.matchAll(/(W\d{5}|[A-Z]+\d{3}\b|AFTERBREAK|ONECOLBRK)/g)) srcW.push(m[0]);
   const seen = new Map(); toks.forEach((t) => seen.set(t, (seen.get(t) || 0) + 1));
   const lost = [...new Set(srcW)].filter((t) => !seen.has(t)), dup = [...seen.entries()].filter(([, v]) => v > 1).map(([k]) => k);
   ok(lost.length === 0, `no lost words or table rows (${lost.slice(0, 5)}) of ${new Set(srcW).size}`);
@@ -80,6 +80,8 @@ const fail = []; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m)
   const wc = r.visual.filter((v) => /^W/.test(v.tok) && v.page === 1); ok(wc.some((v) => v.col === 1), 'text continues from the left column into the right column on page 2');
   const colBreakNext = (() => { const m = all.indexOf('\\column'); const tokAfter = /W\d{5}/.exec(all.slice(m))[0]; return r.visual.find((v) => v.tok === tokAfter); })();
   ok(colBreakNext && colBreakNext.col === 1 && colBreakNext.y < 105, `\\column starts the next column at its top (col ${colBreakNext && colBreakNext.col}, y ${colBreakNext && Math.round(colBreakNext.y)})`);
+  const oc = first(/^ONECOLBRK$/), ocPrev = (() => { const m = all.indexOf('ONECOLBRK'); const b = [...all.slice(0, m).matchAll(/W\d{5}/g)].pop()[0]; return r.visual.find((v) => v.tok === b); })();
+  ok(oc && ocPrev && oc.page > ocPrev.page && oc.y < 60, `\\column in a one-column document advances to the next page (page ${oc && oc.page + 1}, previous text on page ${ocPrev && ocPrev.page + 1})`);
   const ab = first(/^AFTERBREAK$/); ok(ab && ab.col === 0 && ab.y < 60, `\\pagebreak starts a new page (AFTERBREAK page ${ab && ab.page + 1}, y ${ab && Math.round(ab.y)})`);
   const prevTok = (() => { const m = all.indexOf('AFTERBREAK'); const before = [...all.slice(0, m).matchAll(/W\d{5}/g)].pop()[0]; return r.visual.find((v) => v.tok === before); })();
   ok(prevTok && ab && prevTok.page < ab.page, 'content before \\pagebreak is on an earlier page');

@@ -42,6 +42,7 @@ export function engineCss(layout: Layout, sections: SectionLayout[]): string {
     '/* Imprint engine rules */',
     '.page-break { break-after: page; }',
     '.column-break { break-after: column; }',
+    '.doc.cols-1 .column-break { break-after: page; }',   // one-column documents have no next column: advance to the next page
     '.imprint-fullpage { break-before: page; break-after: page; }',
     '.doc.start-page { break-before: page; }',
     '.doc.type-title { break-after: page; }',
