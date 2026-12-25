@@ -808,7 +808,7 @@
     object-fit: contain;
     transform: translate(-50%, -50%);
     filter: grayscale(1) brightness(1.4);
-    opacity: 0.09;
+    opacity: 0.20;
     mix-blend-mode: screen;
     pointer-events: none;
     user-select: none;
