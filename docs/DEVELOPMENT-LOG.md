@@ -58,3 +58,8 @@ Windows evidence (GitHub Actions, windows-latest): run 51708023570 (portable, co
 (6 of 6) and the build; the ZIP was extracted to a new folder and `cindrix-imprint.exe` was still running after 15 s with
 window title "Cindrix Imprint". Artifact `cindrix-imprint-windows-portable` (3.4 MB: exe, README, BUILD-INFO, licence lists).
 Not verified: using the app, offline operation on a clean machine, behaviour without WebView2. This is a development build with no PDF engine.
+
+## Remediation checkpoint (PR 1, from 2151f5b)
+Done and tested (vitest 11, cargo 14, migration register): verified save (temp file, exact read-back, real path shown), Save / Save All / Ctrl+S / Ctrl+Shift+S, per-document dirty dots, close guard (Rust `CloseRequested` plus dialog), external-change check on focus with conflict banner and reload, `reload_book`, chapter panel (add, rename, up, down, remove keeps file, drag-and-drop via `manage_section` `move`), icon toolbar, table dialog, library open/change/refresh with remembered location in `settings.json`, steel blue CSS variables, hidden scrollbars, honest "no live preview / PDF export" wording, explicit window maximize in setup, workflow uploads the folder (no nested ZIP).
+Save-failure root cause: not reproduced on Linux; found no Ctrl+S binding, saves only for the selected tab, CRLF rewritten to LF, saved path never shown. Unverified on Windows.
+Outstanding: Windows retest by owner; live manuscript preview (Paged.js) and PDF export (WebView2) are the next rendering assignment, not part of this one.

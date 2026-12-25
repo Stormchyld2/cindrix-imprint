@@ -4,7 +4,7 @@ Source: Stormchyld2/Blackbox-Publisher, branch `feature/publisher-workspace`, co
 
 Dispositions: **Identical** (same path, same bytes), **Modified** (same path, edited), **Relocated** (moved or renamed, content unchanged), **Replaced by Imprint equivalent** (Imprint kept its own file; the original is archived), **Omitted** (not part of the active app; archived).
 
-Totals: Identical 10, Modified 6, Relocated 8, Replaced by Imprint equivalent 13, Omitted 8 = 45.
+Totals: Identical 9, Modified 7, Relocated 8, Replaced by Imprint equivalent 13, Omitted 8 = 45.
 
 Archived copies live under `docs/inherited/blackbox-publisher-a931f3e/` at their original relative paths. Files that tools could pick up as live configuration or instructions carry an extra `.archived` suffix. Archived workflows are outside `.github/` and are not active. `tools/verify-migration-register.mjs` checks this table against the repository (`npm run verify:migration`).
 
@@ -45,7 +45,7 @@ Archived copies live under `docs/inherited/blackbox-publisher-a931f3e/` at their
 | 33 | `src/App.svelte` | Modified | `src/App.svelte` |  | Branding strings, template id, sample-series wording, removed logo image and an unused import. All UI logic unchanged. | None. Original text is in commit b81e2e7. | `f88e2628cde0ce4c3521e42cf7a2bfb4d893529152370054ace467d44a4e83cb` |
 | 34 | `src/app.css` | Modified | `src/app.css` |  | Added one `.brand-word` rule for the text brand. Everything else unchanged. | None. Original text is in commit b81e2e7. | `5e861e0699308bcbb68497a8893d5c0130dba9caa4abed6c13f95c73587ebd5d` |
 | 35 | `src/components/PdfViewer.svelte` | Identical | `src/components/PdfViewer.svelte` |  | Copied unchanged. | None. | `1d9c5e6ebccc7b52b7b622b2c9d782bb7e5086cd175466f1036f27c96cb5e6f9` |
-| 36 | `src/components/SourceEditor.svelte` | Identical | `src/components/SourceEditor.svelte` |  | Copied unchanged. | None. | `7cce616bfc3e1543a477145144b0d99d524c2b4496b3343fcf13d5831bf012ca` |
+| 36 | `src/components/SourceEditor.svelte` | Modified | `src/components/SourceEditor.svelte` |  | Toolbar icons, table dialog and theme variables added in the remediation; undo/redo code kept. | None. Original is archived. | `7cce616bfc3e1543a477145144b0d99d524c2b4496b3343fcf13d5831bf012ca` |
 | 37 | `src/main.ts` | Replaced by Imprint equivalent | `src/main.ts` | `docs/inherited/blackbox-publisher-a931f3e/src/main.ts.archived` | Imprint entry point kept; mounts the same App. | None. | `0db1e46fcae6c698584e76503fd02983500046009b6f8942fb138c537ed36b92` |
 | 38 | `templates/blackbox-publications.json` | Relocated | `templates/sample-series.json` |  | Renamed to remove Blackbox branding; content identical. | None. | `a05a8575bba5d5a1683890c4710a83795126b93d8a28d2c5e8a0e5f4660b65d7` |
 | 39 | `templates/blackbox.css` | Relocated | `templates/starter.css` |  | Renamed to remove Blackbox branding; content identical. | None. | `9f073c20cb1ebfdcbd1f58be061c6454a0fc56521e2eb18e72c5b1450f0431c5` |

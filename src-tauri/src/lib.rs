@@ -1,14 +1,49 @@
 mod books;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::{Emitter, Manager};
+
+/// Set by the frontend while any document has unsaved changes.
+#[derive(Default)]
+struct UnsavedChanges(AtomicBool);
+
+#[tauri::command]
+fn set_unsaved(state: tauri::State<UnsavedChanges>, unsaved: bool) { state.0.store(unsaved, Ordering::SeqCst); }
+
+/// Closes the application after the frontend has saved or deliberately discarded changes.
+#[tauri::command]
+fn exit_app(app: tauri::AppHandle) { app.exit(0); }
+
 pub fn run() {
     tauri::Builder::default()
+        .manage(UnsavedChanges::default())
+        .setup(|app| {
+            // `maximized: true` in tauri.conf.json is not reliably honoured on Windows, so maximize explicitly.
+            if let Some(window) = app.get_webview_window("main") { let _ = window.maximize(); }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.state::<UnsavedChanges>().0.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.emit("close-requested", ());
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            set_unsaved,
+            exit_app,
             books::open_book,
+            books::reload_book,
             books::save_source,
+            books::reload_source,
+            books::external_changes,
             books::create_book,
             books::manage_section,
             books::validate_book,
             books::open_library,
+            books::load_library,
+            books::choose_library_location,
             books::refresh_library,
             books::open_library_book,
             books::create_collection,

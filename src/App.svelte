@@ -6,34 +6,49 @@
   import reference from '../prototype/manuscript/reference.md?raw';
   import css from '../prototype/book.css?raw';
 
-  import { LayoutDashboard, BookOpen, FolderOpen, Plus, LibraryBig, PanelLeft, PanelRight, Save, FileDown, RefreshCw, FileText, Layers, ChevronRight } from 'lucide-svelte';
+  import { LayoutDashboard, BookOpen, FolderOpen, Plus, LibraryBig, PanelLeft, PanelRight, Save, SaveAll, FileDown, RefreshCw, FileText, Layers, ChevronRight, FilePlus, FolderPlus, Pencil, ArrowUp, ArrowDown, Trash2, GripVertical, TriangleAlert } from 'lucide-svelte';
   import SourceEditor from './components/SourceEditor.svelte';
   import PdfViewer from './components/PdfViewer.svelte';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import { listen } from '@tauri-apps/api/event';
+  import { detectEol, toEditorText, toDiskText, type Eol } from './lib/persistence';
   type Book = {schemaVersion:number;id:string;title:string;css:string;sections:{path:string;type:string;title?:string|null}[]};
   type Loaded = {book:Book; drafts:string[]; stylesheet:string; root:string; manifest:string};
-  let book = $state<Book>(fixture);
-  let originals = $state([title, chapter, reference]);
-  let originalCss = $state(css);
+  type SaveResult = {path:string;bytes:number};
   type Library = {root:string;books:{id:string;title:string;root:string}[];warnings:string[]};
+  const rawSample = [title, chapter, reference];
+
+  let book = $state<Book>(fixture);
+  // What the editor holds (always "\n" line endings) and the baseline it is compared with to decide "dirty".
+  let originals = $state(rawSample.map(toEditorText));
+  let originalCss = $state(toEditorText(css));
+  // What is on disk, byte for byte, as last read or written by this app (the save's "expected" text), and its line endings.
+  let disk = $state<string[]>([...rawSample]);
+  let diskCss = $state(css);
+  let eols = $state<Eol[]>(rawSample.map(detectEol));
+  let eolCss = $state<Eol>(detectEol(css));
   let library = $state<Library|null>(null);
+  let libraryNote = $state('');
   let manifest = $state('');
-  let sectionKind = $state('chapter');
-  let sectionTitle = $state('');
+  let manifestChanged = $state(false);
   let root = $state('');
   let busy = $state(false);
+  let saving = $state(false);
   let rendering = $state(false);
   let message = $state('');
-  let drafts = $state([...originals]);
-  let stylesheet = $state(css);
+  let messageKind = $state<'info'|'ok'|'warn'|'error'>('info');
+  let drafts = $state(rawSample.map(toEditorText));
+  let stylesheet = $state(toEditorText(css));
   let selected = $state(0);
   let openTabs = $state<number[]>([0]);
   let session = $state(0);
   let autoRefresh = $state(true);
   let renderedSignature = $state('');
   let attemptedSignature = $state('');
+  let conflicts = $state<string[]>([]); // manifest paths changed on disk while they also have unsaved edits here
   let signature = $derived(JSON.stringify([session,drafts,stylesheet]));
+  function say(text:string, kind:'info'|'ok'|'warn'|'error'='info') { message = text; messageKind = kind; }
   function selectDocument(index:number) {
     if(!openTabs.includes(index)) openTabs=[...openTabs,index];
     if(index===-1) tab='CSS'; else {selected=index;tab='Markdown';}
@@ -44,6 +59,8 @@
     if((tab==='CSS'?-1:selected)===index)selectDocument(openTabs[0]);
   }
   function documentDirty(index:number){return index===-1?stylesheet!==originalCss:drafts[index]!==originals[index];}
+  function docPath(index:number){return index===-1?book.css:book.sections[index].path;}
+  function docName(index:number){return index===-1?'book.css':(book.sections[index].title||book.sections[index].path.split('/').at(-1)!);}
 
   let tab = $state<'Markdown' | 'CSS'>('Markdown');
   let view = $state<'dashboard'|'workspace'|'publish'>('dashboard');
@@ -52,7 +69,8 @@
   let engineReady = $state(false);
   let engineStatus = $state('Checking integrated renderer…');
   let pdfData = $state.raw<Uint8Array|null>(null);
-  let dirty = $derived(drafts.some((text, i) => text !== originals[i]) || stylesheet !== originalCss);
+  let dirtyDocs = $derived([...book.sections.map((_,i)=>i), -1].filter(i=>documentDirty(i)));
+  let dirty = $derived(dirtyDocs.length>0);
 
   let creating = $state(false);
   let collectionMode = $state(false);
@@ -61,104 +79,225 @@
   let newAuthor = $state('');
   let newTemplate = $state('starter');
   let pageSize = $state('letter');
+  let dialog = $state<null|{mode:'chapter'|'section'|'rename';title:string;kind:string;index:number}>(null);
+  let closeAsk = $state(false);
+  let dragFrom = $state<number|null>(null);
+  let dragOver = $state<number|null>(null);
 
   function adopt(result: Loaded) {
-    view = 'workspace'; book = result.book; originals = [...result.drafts]; drafts = [...result.drafts];
-    originalCss = result.stylesheet; stylesheet = result.stylesheet;
+    view = 'workspace'; book = result.book;
+    disk = [...result.drafts]; diskCss = result.stylesheet; eols = result.drafts.map(detectEol); eolCss = detectEol(result.stylesheet);
+    originals = result.drafts.map(toEditorText); drafts = [...originals];
+    originalCss = toEditorText(result.stylesheet); stylesheet = originalCss;
     manifest = result.manifest; root = result.root; selected = 0; tab = 'Markdown'; openTabs=[0]; session++;
+    conflicts = []; manifestChanged = false;
     pdfData = null;
     renderedSignature='';attemptedSignature='';
   }
 
+  // ---- saving -------------------------------------------------------------------------------------------------
+  type Outcome = {ok:true;name:string;path:string} | {ok:false;name:string;error:string};
+  async function saveDoc(index:number): Promise<Outcome> {
+    const isCss = index === -1, path = docPath(index), name = docName(index);
+    const text = isCss ? stylesheet : drafts[index];
+    const content = toDiskText(text, isCss ? eolCss : eols[index]);
+    try {
+      const result = await invoke<SaveResult>('save_source', { root, path, expected: isCss ? diskCss : disk[index], content });
+      if (isCss) { diskCss = content; originalCss = text; } else { disk[index] = content; originals[index] = text; }
+      conflicts = conflicts.filter(p => p !== path);
+      return { ok: true, name, path: result.path };
+    } catch (error) {
+      const text = String(error);
+      if (text.includes('changed on disk') && !conflicts.includes(path)) conflicts = [...conflicts, path];
+      return { ok: false, name, error: text };
+    }
+  }
+  async function saveCurrent(): Promise<boolean> {
+    if (!root) { say('This is the bundled sample, which cannot be saved. Create or open a book first.', 'warn'); return false; }
+    if (saving) return false;
+    const index = tab === 'CSS' ? -1 : selected;
+    if (!documentDirty(index)) { say(`${docName(index)} has no unsaved changes.`); return true; }
+    saving = true;
+    try {
+      const outcome = await saveDoc(index);
+      if (outcome.ok) say(`Saved ${outcome.path}`, 'ok'); else say(`Could not save ${outcome.name}: ${outcome.error}`, 'error');
+      return outcome.ok;
+    } finally { saving = false; }
+  }
+  async function saveAll(): Promise<boolean> {
+    if (!root) { say('This is the bundled sample, which cannot be saved. Create or open a book first.', 'warn'); return false; }
+    if (saving) return false;
+    const targets = [...dirtyDocs];
+    if (!targets.length) { say('No unsaved changes.'); return true; }
+    saving = true;
+    try {
+      const saved: string[] = [], failed: string[] = [];
+      for (const index of targets) {
+        const outcome = await saveDoc(index);
+        if (outcome.ok) saved.push(outcome.path); else failed.push(`${outcome.name}: ${outcome.error}`);
+      }
+      if (failed.length) say(`${failed.length} not saved. ${failed.join(' | ')}${saved.length ? ` Saved: ${saved.join(', ')}` : ''}`, 'error');
+      else say(saved.length === 1 ? `Saved ${saved[0]}` : `Saved ${saved.length} files: ${saved.join(', ')}`, 'ok');
+      return failed.length === 0;
+    } finally { saving = false; }
+  }
+  function onKey(event: KeyboardEvent) {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      if (view === 'workspace') void (event.shiftKey ? saveAll() : saveCurrent());
+    }
+  }
+  $effect(() => { void invoke('set_unsaved', { unsaved: dirty && !!root }).catch(() => {}); });
+
+  // ---- external changes ---------------------------------------------------------------------------------------
+  async function reloadDocument(index:number, quiet=false) {
+    const path = docPath(index);
+    try {
+      const raw = await invoke<string>('reload_source', { root, path });
+      const text = toEditorText(raw);
+      if (index === -1) { diskCss = raw; originalCss = text; stylesheet = text; eolCss = detectEol(raw); }
+      else { disk[index] = raw; originals[index] = text; drafts[index] = text; eols[index] = detectEol(raw); }
+      conflicts = conflicts.filter(p => p !== path);
+      say(quiet ? `${docName(index)} changed outside Imprint and was reloaded.` : `${docName(index)} reloaded from disk.`, quiet ? 'warn' : 'ok');
+    } catch (error) { say(`Could not reload ${docName(index)}: ${error}`, 'error'); }
+  }
+  async function reloadBook() {
+    if (!root || busy) return;
+    if (dirty && !confirm('Reload the book from disk and discard unsaved changes?')) return;
+    try { adopt(await invoke<Loaded>('reload_book', { root })); say('Book reloaded from disk.', 'ok'); }
+    catch (error) { say(String(error), 'error'); }
+  }
+  async function checkExternal() {
+    if (!root || saving || busy) return;
+    const known = [{ path: 'book.json', expected: manifest }, ...book.sections.map((s, i) => ({ path: s.path, expected: disk[i] })), { path: book.css, expected: diskCss }];
+    let changed: string[];
+    try { changed = await invoke<string[]>('external_changes', { root, known }); } catch { return; }
+    for (const path of changed) {
+      if (path === 'book.json') { manifestChanged = true; continue; }
+      const index = path === book.css ? -1 : book.sections.findIndex(s => s.path === path);
+      if (index === -1 && path !== book.css) continue;
+      if (!documentDirty(index)) await reloadDocument(index, true);
+      else if (!conflicts.includes(path)) conflicts = [...conflicts, path];
+    }
+  }
+  const conflictIndex = (path:string) => path === book.css ? -1 : book.sections.findIndex(s => s.path === path);
+
+  // ---- books and library --------------------------------------------------------------------------------------
   async function createCollection() {
     if (busy || (dirty && !confirm('Discard unsaved changes?'))) return;
-    busy = true; message = '';
+    busy = true; say('');
     try {
       const result = await invoke<{library:Library;created:string[];errors:string[]} | null>('create_collection',{author:newAuthor,pageSize});
       if (!result) return;
       library = result.library;
-      message = result.created.length + ' of 12 publications created. ' + result.errors.join('; ');
+      say(result.created.length + ' of 12 publications created. ' + result.errors.join('; '), result.errors.length ? 'warn' : 'ok');
       if (!result.errors.length) { creating = false; collectionMode = false; }
-    } catch(error) { message = String(error); } finally { busy = false; }
+    } catch(error) { say(String(error), 'error'); } finally { busy = false; }
   }
   async function createBook() {
     if (busy || !newTitle.trim() || (dirty && !confirm('Discard unsaved changes?'))) return;
-    busy = true; message = '';
+    busy = true; say('');
     try {
       const result = await invoke<Loaded | null>('create_book', {title:newTitle, author:newAuthor, template:newTemplate, pageSize});
       if (!result) return;
-      adopt(result); creating = false; newTitle = ''; newAuthor = ''; message = 'Book created.';
-    } catch (error) { message = String(error); } finally { busy = false; }
+      adopt(result); creating = false; newTitle = ''; newAuthor = ''; say(`Book created in ${result.root}`, 'ok');
+    } catch (error) { say(String(error), 'error'); } finally { busy = false; }
   }
-
-  async function chooseLibrary(refresh = false) {
+  async function loadRemembered() {
+    try { const result = await invoke<Library|null>('load_library'); libraryNote = ''; if (result) library = result; }
+    catch (error) { libraryNote = String(error); }
+  }
+  function openLibrary() { view = 'dashboard'; void loadRemembered(); }
+  async function changeLibraryLocation() {
     if (busy) return;
-    busy = true; message = '';
+    busy = true;
     try {
-      const result = refresh && library ? await invoke<Library>('refresh_library',{root:library.root}) : await invoke<Library|null>('open_library');
-      if (result) { library = result; message = result.books.length + ' books discovered.'; }
-    } catch (error) { message = String(error); } finally { busy = false; }
+      const result = await invoke<Library|null>('choose_library_location');
+      if (result) { library = result; libraryNote = ''; say(`${result.books.length} book${result.books.length===1?'':'s'} found in ${result.root}`, 'ok'); }
+    } catch (error) { say(String(error), 'error'); } finally { busy = false; }
+  }
+  async function refreshLibrary() {
+    if (busy) return;
+    if (!library) { await loadRemembered(); return; }
+    busy = true;
+    try { library = await invoke<Library>('refresh_library',{root:library.root}); libraryNote = ''; say(`${library.books.length} book${library.books.length===1?'':'s'} found.`, 'ok'); }
+    catch (error) { libraryNote = String(error); } finally { busy = false; }
   }
   async function switchBook(bookRoot:string) {
     if (!library || !bookRoot || busy || bookRoot===root) { if(bookRoot===root) view='workspace'; return; }
     if (dirty && !confirm('Discard unsaved changes and switch books?')) return;
-    busy = true; message = '';
+    busy = true; say('');
     try { adopt(await invoke<Loaded>('open_library_book',{root:library.root,bookRoot})); }
-    catch (error) { message = String(error); } finally { busy = false; }
+    catch (error) { say(String(error), 'error'); } finally { busy = false; }
   }
   async function openBook() {
     if (busy || (dirty && !confirm('Discard unsaved changes and open another book?'))) return;
-    busy = true; message = '';
+    busy = true; say('');
     try {
       const result = await invoke<Loaded | null>('open_book');
       if (!result) return;
       adopt(result);
-    } catch (error) { message = String(error); } finally { busy = false; }
+    } catch (error) { say(String(error), 'error'); } finally { busy = false; }
   }
 
-  async function manage(action: string) {
-    if (!root || busy) return;
-    if (dirty) { message = 'Save all changed files before managing sections.'; return; }
-    if (action === 'remove' && !confirm('Remove this section from publication? The source file will be retained.')) return;
-    const title = action === 'rename' ? prompt('New section display title', book.sections[selected].title || book.sections[selected].path.split('/').at(-1)) : sectionTitle;
-    if ((action === 'rename' || action === 'add') && !title?.trim()) return;
-    const index = selected;
-    busy = true; message = '';
+  // ---- chapters and sections ----------------------------------------------------------------------------------
+  async function manage(action: string, index: number, extra: {to?:number;title?:string;kind?:string} = {}) {
+    if (!root || busy || saving) return;
+    if (action === 'remove' && !confirm(`Remove "${docName(index)}" from the publication? The source file is kept on disk.`)) return;
+    if (dirty) {
+      say('Saving your changes before changing the structure…');
+      if (!(await saveAll())) { say('Structure not changed: some documents could not be saved (see the message above, or reload the conflicting file).', 'error'); return; }
+    }
+    const keepPath = tab === 'Markdown' ? book.sections[selected]?.path : undefined;
+    busy = true;
     try {
-      const result = await invoke<Loaded>('manage_section', {root, expected:manifest, action, index, title:title || '', kind:sectionKind});
+      const result = await invoke<Loaded>('manage_section', { root, expected: manifest, action, index, title: extra.title ?? '', kind: extra.kind ?? 'chapter', to: extra.to ?? null });
       adopt(result);
-      selected = action === 'add' ? book.sections.length-1 : Math.max(0,Math.min(book.sections.length-1,index+(action==='up'?-1:action==='down'?1:0)));
-      selectDocument(selected); sectionTitle = ''; message = 'Publication sections updated.';
-    } catch (error) { message = String(error); } finally { busy = false; }
+      let next = keepPath ? result.book.sections.findIndex(s => s.path === keepPath) : -1;
+      if (action === 'add') next = result.book.sections.length - 1;
+      if (next < 0) next = Math.max(0, Math.min(result.book.sections.length - 1, index));
+      selectDocument(next);
+      say(action === 'remove' ? 'Removed from the publication. The source file is still on disk.' : 'Publication structure updated and saved in book.json.', 'ok');
+    } catch (error) { say(String(error), 'error'); } finally { busy = false; }
+  }
+  function openDialog(mode:'chapter'|'section'|'rename', index=selected) {
+    if (!root) { say('Create or open a book to manage chapters. The bundled sample is read-only.', 'warn'); return; }
+    dialog = { mode, title: mode === 'rename' ? docName(index) : '', kind: mode === 'chapter' ? 'chapter' : 'front-matter', index };
+  }
+  async function submitDialog() {
+    if (!dialog || !dialog.title.trim()) return;
+    const d = dialog; dialog = null;
+    if (d.mode === 'rename') await manage('rename', d.index, { title: d.title });
+    else await manage('add', 0, { title: d.title, kind: d.kind });
+  }
+  function onDragStart(event: DragEvent, i: number) { dragFrom = i; event.dataTransfer?.setData('text/plain', String(i)); if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'; }
+  function onDragOver(event: DragEvent, i: number) { if (dragFrom === null) return; event.preventDefault(); dragOver = i; }
+  async function onDrop(event: DragEvent, i: number) {
+    event.preventDefault();
+    const from = dragFrom; dragFrom = null; dragOver = null;
+    if (from === null || from === i) return;
+    await manage('move', from, { to: i });
   }
   async function validateBook() {
     if (!root || busy) return;
     busy = true;
-    try { message = await invoke<string>('validate_book',{root}); }
-    catch (error) { message = String(error); } finally { busy = false; }
-  }
-
-  async function saveCurrent() {
-    if (!root || busy) return;
-    busy = true; message = '';
-    const index = selected;
-    const isCss = tab === 'CSS';
-    const content = isCss ? stylesheet : drafts[index];
-    let saved=false;
-    try {
-      await invoke('save_source', { root, path: isCss ? book.css : book.sections[index].path,
-        expected: isCss ? originalCss : originals[index], content });
-      if (isCss) originalCss = content; else originals[index] = content;
-      message = 'Saved to disk.'; saved=true;
-    } catch (error) { message = String(error); } finally { busy = false; }
-    if(saved && autoRefresh && engineReady && renderedSignature!==signature) attemptedSignature='';
+    try { say(await invoke<string>('validate_book',{root}), 'info'); }
+    catch (error) { say(String(error), 'error'); } finally { busy = false; }
   }
 
   onMount(() => {
     void invoke<string|null>('bundled_engine').then(result => {
-      engineReady=!!result;engineStatus=result?'Vivliostyle ready':'Integrated renderer missing. Extract the complete portable package.';
+      engineReady=!!result;engineStatus=result?'PDF engine found':'Live preview and PDF export are not available in this development build (no rendering engine is bundled).';
     }).catch(error=>{engineStatus=String(error);});
+    void loadRemembered();
+    let stop: (() => void) | undefined;
+    void listen('close-requested', () => { closeAsk = true; }).then(f => { stop = f; }).catch(() => {});
+    const onFocus = () => { void checkExternal(); };
+    window.addEventListener('focus', onFocus);
+    return () => { window.removeEventListener('focus', onFocus); stop?.(); };
   });
+  async function closeSaved() { if (await saveAll()) { closeAsk = false; await invoke('exit_app'); } else closeAsk = false; }
+  async function closeDiscard() { await invoke('set_unsaved', { unsaved: false }); await invoke('exit_app'); }
   $effect(()=>{
     const current=signature;
     if(!autoRefresh||!engineReady||busy||view!=='workspace'||!preview||current===renderedSignature||current===attemptedSignature)return;
@@ -166,25 +305,26 @@
     return ()=>clearTimeout(timer);
   });
   async function render(exportPdf:boolean, chapterOnly=false) {
-    if (!engineReady || busy) return;
+    if (!engineReady) { say('PDF export is not available in this development build. No file was produced.', 'warn'); return; }
+    if (busy) return;
     const current=signature;
     if(!chapterOnly)attemptedSignature=current;
-    busy=true;rendering=true;message='Rendering publication…';
+    busy=true;rendering=true;say('Rendering publication…');
     try {
       const result=await invoke<number[]|null>('render_book',{root,expected:manifest,section:chapterOnly?selected:null,export:exportPdf,drafts:[...drafts],stylesheet});
-      if (!result) {message='Export canceled.';return;}
+      if (!result) {say('Export canceled. No file was produced.', 'warn');return;}
       pdfData=new Uint8Array(result);
       if(!chapterOnly)renderedSignature=current;
-      preview=true;message=exportPdf?'PDF saved.':'Preview rendered.';
-    } catch(error) {message=String(error);} finally {rendering=false;busy=false;}
+      preview=true;say(exportPdf?'PDF saved.':'Preview rendered.', 'ok');
+    } catch(error) {say(String(error), 'error');} finally {rendering=false;busy=false;}
   }
   async function openPdf(event: Event) {
     const file = (event.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
-    try {pdfData=new Uint8Array(await file.arrayBuffer());message='PDF opened.';} catch(error){message=String(error);}
+    try {pdfData=new Uint8Array(await file.arrayBuffer());say('PDF opened.', 'ok');} catch(error){say(String(error), 'error');}
   }
   async function testViewer(){
-    try {const result=await invoke<number[]>('sample_pdf');pdfData=new Uint8Array(result);preview=true;message='Reference PDF loaded.';}catch(error){message=String(error);}
+    try {const result=await invoke<number[]>('sample_pdf');pdfData=new Uint8Array(result);preview=true;say('Reference PDF loaded.', 'ok');}catch(error){say(String(error), 'error');}
   }
 
   function downloadDraft() {
@@ -198,6 +338,7 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 </script>
+<svelte:window onkeydown={onKey}/>
 
 <header class="topbar">
   <div class="brand"><strong class="brand-word">Cindrix Imprint</strong></div>
@@ -238,34 +379,39 @@
         <button disabled={busy} onclick={()=>{collectionMode=false;creating=true;}}><Plus size={26}/><strong>New book</strong><span>Start a publication from a template</span></button>
         <button disabled={busy} onclick={()=>{collectionMode=true;creating=true;}}><LibraryBig size={26}/><strong>New collection</strong><span>Create a sample series of 12 books</span></button>
         <button disabled={busy} onclick={openBook}><FolderOpen size={26}/><strong>Open book</strong><span>Continue an existing book package</span></button>
-        <button disabled={busy} onclick={()=>chooseLibrary()}><BookOpen size={26}/><strong>Open library</strong><span>Browse your publication collection</span></button>
+        <button disabled={busy} onclick={openLibrary}><BookOpen size={26}/><strong>Open Library</strong><span>Show the books in your library</span></button>
       </div>
-      <div class="dashboard-heading"><h2>Publication library</h2>{#if library}<button disabled={busy} onclick={()=>chooseLibrary(true)}><RefreshCw size={15}/> Refresh</button>{/if}</div>
+      <div class="dashboard-heading"><h2>Publication library</h2><div class="toolbar"><button disabled={busy} onclick={changeLibraryLocation} title="Choose the folder that holds your books" aria-label="Select or change library location"><FolderOpen size={15}/> {library ? 'Change Library Location' : 'Select Library Location'}</button><button disabled={busy} onclick={refreshLibrary} title="Scan the library folder again" aria-label="Refresh library"><RefreshCw size={15}/> Refresh Library</button></div></div>
+      {#if libraryNote}<p class="banner error" role="alert">{libraryNote}</p>{/if}
       {#if library}
         <p class="muted">{library.root}</p>
         <div class="book-grid">{#each library.books as entry (entry.root)}<button disabled={busy} onclick={()=>switchBook(entry.root)}><div class="book-cover"><BookOpen size={30}/><span>CINDRIX IMPRINT</span></div><strong>{entry.title}</strong><span>Book package <ChevronRight size={14}/></span></button>{/each}</div>
-        {#each library.warnings as warning}<p class="muted">{warning}</p>{/each}
-      {:else}<div class="empty-library"><LibraryBig size={30}/><p>Open a library to display your books here.</p><button onclick={()=>view='workspace'}>Explore sample workspace</button></div>{/if}
+        {#if !library.books.length}<p class="muted">No valid book packages were found in this folder.</p>{/if}
+        {#each library.warnings as warning}<p class="banner warn"><TriangleAlert size={14}/> {warning}</p>{/each}
+      {:else}<div class="empty-library"><LibraryBig size={30}/><p>No library location is set. Select a folder that holds your books.</p><button onclick={changeLibraryLocation}>Select Library Location</button><button onclick={()=>view='workspace'}>Explore sample workspace</button></div>{/if}
     </div>
   </main>
 {:else if view==='publish'}
   <main class="dashboard"><div class="dashboard-inner"><div class="eyebrow">OUTPUT &amp; VALIDATION</div><h1>Publishing center</h1><p class="lede">{book.title} · {book.sections.length} sections</p>
   <div class="publish-grid">
-    <section><h2>Rendering engine</h2><p>{engineStatus}</p></section>
-    <section><h2>Publication checks</h2><p>Preview and export use the current manuscript drafts.</p><button disabled={!root||busy} onclick={validateBook}>Validate book</button></section>
-    <section><h2>PDF output</h2><p>Render the full publication or selected section.</p><div class="toolbar"><button disabled={busy||!engineReady} onclick={()=>{view='workspace';void render(false);}}>Render preview</button><button class="primary" disabled={busy||!engineReady} onclick={()=>render(true)}>Export PDF</button><button disabled={busy||!engineReady} onclick={()=>render(true,true)}>Export section</button></div></section>
+    <section><h2>Rendering engine</h2><p>{engineStatus}</p>{#if !engineReady}<p class="muted">You can still write, save and organise your manuscript. Opening an existing PDF still works.</p>{/if}</section>
+    <section><h2>Publication checks</h2><p>Checks the saved book package on disk.</p><button disabled={!root||busy} onclick={validateBook}>Validate book</button></section>
+    <section><h2>PDF output</h2><p>{engineReady?'Render the full publication or selected section.':'PDF export is unavailable in this development build. No file is produced.'}</p><div class="toolbar"><button title={engineReady?'':'No rendering engine in this build'} disabled={busy||!engineReady} onclick={()=>{view='workspace';void render(false);}}>Render preview</button><button class="primary" disabled={busy||!engineReady} onclick={()=>render(true)}>Export PDF</button><button disabled={busy||!engineReady} onclick={()=>render(true,true)}>Export section</button></div></section>
   </div></div></main>
 {/if}
 <div class="workspace-shell" hidden={view!=='workspace'}>
-<div class="workspace-toolbar"><div class="toolbar"><button aria-label="Toggle library" aria-pressed={sidebar} onclick={()=>sidebar=!sidebar}><PanelLeft size={17}/></button><strong>{book.title}</strong><span class="muted">/ Manuscript</span></div><div class="toolbar"><button disabled={!root||busy} onclick={saveCurrent}><Save size={16}/> Save</button><button onclick={downloadDraft}><FileDown size={16}/> Draft</button><button disabled={busy||!engineReady} onclick={()=>render(false)}><RefreshCw size={16}/> Render</button><button class="primary" disabled={busy||!engineReady} onclick={()=>render(true)}>Export PDF</button><button aria-label="Toggle preview" aria-pressed={preview} onclick={()=>preview=!preview}><PanelRight size={17}/></button></div></div>
+<div class="workspace-toolbar"><div class="toolbar"><button aria-label="Toggle library" aria-pressed={sidebar} onclick={()=>sidebar=!sidebar}><PanelLeft size={17}/></button><strong>{book.title}</strong><span class="muted">/ Manuscript</span></div><div class="toolbar"><button disabled={saving} title={root?'Save current document (Ctrl+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save current document" onclick={saveCurrent}><Save size={16}/> Save</button><button disabled={saving} title={root?'Save all modified documents (Ctrl+Shift+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save all modified documents" onclick={saveAll}><SaveAll size={16}/> Save All{dirtyDocs.length?` (${dirtyDocs.length})`:''}</button><button onclick={downloadDraft}><FileDown size={16}/> Draft</button><button disabled={busy||!engineReady} title={engineReady?'Render preview':'Preview is unavailable in this development build'} onclick={()=>render(false)}><RefreshCw size={16}/> Render</button><button class="primary" disabled={busy||!engineReady} title={engineReady?'Export PDF':'PDF export is unavailable in this development build'} onclick={()=>render(true)}>Export PDF</button><button aria-label="Toggle preview" aria-pressed={preview} onclick={()=>preview=!preview}><PanelRight size={17}/></button></div></div>
 <div class="workspace">
   {#if sidebar}
     <aside class="library">
       <div class="section-label">BOOK LIBRARY</div>
       <label for="book">Current book</label>
-      <button disabled={busy} onclick={() => chooseLibrary()}>Open library</button>
+      <div class="toolbar">
+        <button class="icon-btn" disabled={busy} title="Open Library" aria-label="Open Library" onclick={openLibrary}><LibraryBig size={16}/></button>
+        <button class="icon-btn" disabled={busy} title="Select or change library location" aria-label="Select or change library location" onclick={changeLibraryLocation}><FolderOpen size={16}/></button>
+        <button class="icon-btn" disabled={busy} title="Refresh library" aria-label="Refresh library" onclick={refreshLibrary}><RefreshCw size={16}/></button>
+      </div>
       {#if library}
-        <button disabled={busy} onclick={() => chooseLibrary(true)}>Refresh library</button>
         <p class="muted">{library.root}</p>
         <select id="book" disabled={busy} value={library.books.some(b => b.root===root) ? root : ''} onchange={(event) => { const target=event.currentTarget; const chosen=target.value; target.value=library?.books.some(b=>b.root===root)?root:''; void switchBook(chosen); }}>
           <option value="">{library.books.length ? 'Select a book' : 'No valid books found'}</option>
@@ -275,36 +421,43 @@
       {:else}
         <select id="book"><option>{book.title}</option></select>
       {/if}
-      <details open class="nav-group"><summary>MANUSCRIPT</summary>
-      {#each book.sections as section, i}
-        <button class:active={selected === i && tab === 'Markdown'} class="tree" onclick={() => { selectDocument(i); }}>
-          <FileText size={15}/>{section.title || section.path.split('/').at(-1)}
-        </button>
+      <div class="section-label nav-head"><span>MANUSCRIPT</span>
+        <span class="nav-actions">
+          <button class="icon-btn" title="Add chapter" aria-label="Add chapter" disabled={busy||saving} onclick={()=>openDialog('chapter')}><FilePlus size={15}/></button>
+          <button class="icon-btn" title="Add section (front matter, appendix, back matter)" aria-label="Add section" disabled={busy||saving} onclick={()=>openDialog('section')}><FolderPlus size={15}/></button>
+          <button class="icon-btn" title="Validate book" aria-label="Validate book" disabled={busy||!root} onclick={validateBook}><TriangleAlert size={15}/></button>
+        </span>
+      </div>
+      {#if !root}<p class="muted">Open or create a book to add, rename, reorder or remove chapters.</p>{/if}
+      <ul class="nav-list">
+      {#each book.sections as section, i (section.path)}
+        <li class="nav-row" class:active={selected === i && tab === 'Markdown'} class:drop={dragOver===i && dragFrom!==i} draggable={!!root && !busy} ondragstart={(e)=>onDragStart(e,i)} ondragover={(e)=>onDragOver(e,i)} ondragleave={()=>dragOver=null} ondrop={(e)=>onDrop(e,i)} ondragend={()=>{dragFrom=null;dragOver=null;}}>
+          {#if root}<span class="grip" aria-hidden="true"><GripVertical size={14}/></span>{/if}
+          <button class="tree" onclick={() => selectDocument(i)}><FileText size={15}/><span class="label">{section.title || section.path.split('/').at(-1)}</span>{#if documentDirty(i)}<span class="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes">●</span>{/if}</button>
+          {#if root}
+            <span class="row-actions">
+              <button class="icon-btn" title="Rename" aria-label={`Rename ${docName(i)}`} disabled={busy||saving} onclick={()=>openDialog('rename',i)}><Pencil size={13}/></button>
+              <button class="icon-btn" title="Move up" aria-label={`Move ${docName(i)} up`} disabled={busy||saving||i===0} onclick={()=>manage('up',i)}><ArrowUp size={13}/></button>
+              <button class="icon-btn" title="Move down" aria-label={`Move ${docName(i)} down`} disabled={busy||saving||i===book.sections.length-1} onclick={()=>manage('down',i)}><ArrowDown size={13}/></button>
+              <button class="icon-btn danger" title="Remove from publication (keeps the file)" aria-label={`Remove ${docName(i)} from publication`} disabled={busy||saving||book.sections.length===1} onclick={()=>manage('remove',i)}><Trash2 size={13}/></button>
+            </span>
+          {/if}
+        </li>
       {/each}
-      </details>
-      {#if root}
-        <details class="nav-group"><summary>SECTION TOOLS</summary>
-        <label>Section type<select bind:value={sectionKind}><option value="chapter">Chapter</option><option value="front-matter">Front matter</option><option value="appendix">Appendix</option><option value="back-matter">Back matter</option></select></label>
-        <label>Section title<input bind:value={sectionTitle} maxlength="160"></label>
-        <button disabled={busy || dirty || !sectionTitle.trim()} onclick={() => manage('add')}>Add section</button>
-        <button disabled={busy || dirty || selected===0} onclick={() => manage('up')}>Move up</button>
-        <button disabled={busy || dirty || selected===book.sections.length-1} onclick={() => manage('down')}>Move down</button>
-        <button disabled={busy || dirty} onclick={() => manage('rename')}>Rename display title</button>
-        <button disabled={busy || dirty || book.sections.length===1} onclick={() => manage('remove')}>Remove from publication</button>
-        <button disabled={busy} onclick={validateBook}>Validate book</button>
-        </details>
-      {/if}
+      </ul>
       <div class="section-label">PRESENTATION</div>
-      <button class="tree" class:active={tab === 'CSS'} onclick={() => selectDocument(-1)}>◈ Book stylesheet</button>
+      <button class="tree" class:active={tab === 'CSS'} onclick={() => selectDocument(-1)}>◈ Book stylesheet{#if documentDirty(-1)}<span class="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes">●</span>{/if}</button>
       <p class="muted">{root || "Bundled sample · open a book folder"}</p>
     </aside>
   {/if}
   <main class="editor">
-    <div class="panel-header"><div><small>WORKSPACE</small><h1>{tab === 'CSS' ? 'Book stylesheet' : book.sections[selected].path.split('/').at(-1)}</h1></div><span class="status">{dirty ? 'Unsaved draft' : 'No unsaved changes'}</span></div>
+    <div class="panel-header"><div><small>WORKSPACE</small><h1>{tab === 'CSS' ? 'Book stylesheet' : book.sections[selected].path.split('/').at(-1)}</h1></div><span class="status" class:unsaved={dirty}>{dirty ? `${dirtyDocs.length} unsaved` : 'All saved'}</span></div>
+    {#if manifestChanged}<div class="banner warn" role="alert"><TriangleAlert size={14}/> book.json changed outside Imprint. <button onclick={reloadBook}>Reload book</button></div>{/if}
+    {#each conflicts as path (path)}<div class="banner error" role="alert"><TriangleAlert size={14}/> {path} changed on disk and you have unsaved edits. Saving is blocked to protect the other changes. <button onclick={()=>reloadDocument(conflictIndex(path))}>Reload from disk (discard my edits)</button></div>{/each}
     <nav class="tabs document-tabs" aria-label="Open documents">
       {#each openTabs as index (index)}
         <div class="document-tab" class:active={(tab==='CSS'?-1:selected)===index}>
-          <button onclick={()=>selectDocument(index)}>{index===-1?'book.css':book.sections[index].title||book.sections[index].path.split('/').at(-1)}{documentDirty(index)?' •':''}</button>
+          <button onclick={()=>selectDocument(index)}>{index===-1?'book.css':book.sections[index].title||book.sections[index].path.split('/').at(-1)}{#if documentDirty(index)}<span class="dirty-dot" aria-label="Unsaved changes"> ●</span>{/if}</button>
           <button aria-label="Close document tab" disabled={openTabs.length===1} onclick={()=>closeDocument(index)}>×</button>
         </div>
       {/each}
@@ -313,24 +466,44 @@
     {#key session}
       {#each book.sections as section,index (section.path)}
         <div class="editor-slot" hidden={tab!=='Markdown'||selected!==index}>
-          <SourceEditor mode="Markdown" value={drafts[index]} disabled={busy&&!rendering} onchange={value=>drafts[index]=value}/>
+          <SourceEditor mode="Markdown" value={drafts[index]} disabled={false} onchange={value=>drafts[index]=value}/>
         </div>
       {/each}
-      <div class="editor-slot" hidden={tab!=='CSS'}><SourceEditor mode="CSS" value={stylesheet} disabled={busy&&!rendering} onchange={value=>stylesheet=value}/></div>
+      <div class="editor-slot" hidden={tab!=='CSS'}><SourceEditor mode="CSS" value={stylesheet} disabled={false} onchange={value=>stylesheet=value}/></div>
     {/key}
-    <footer>{tab === 'Markdown' ? drafts[selected].length : stylesheet.length} characters · {tab==='Markdown' ? drafts[selected].trim().split(/\s+/).filter(Boolean).length : 0} words · {root ? "Save file to persist edits." : "Sample drafts are in memory."} {message}</footer>
+    <footer>{tab === 'Markdown' ? drafts[selected].length : stylesheet.length} characters · {tab==='Markdown' ? drafts[selected].trim().split(/\s+/).filter(Boolean).length : 0} words · {root ? "Ctrl+S saves this document, Ctrl+Shift+S saves all." : "Sample drafts are in memory only."}</footer>
   </main>
   {#if preview}
     <aside class="preview">
-      <div class="panel-header"><div><small>PUBLICATION</small><h2>PDF preview</h2></div><label class="auto-refresh"><input type="checkbox" bind:checked={autoRefresh}/> Auto refresh</label><button disabled={busy||!engineReady} onclick={()=>render(false)}>Refresh</button><button disabled={busy} onclick={testViewer}>Test viewer</button><label class="file-button">Open PDF<input type="file" accept="application/pdf" onchange={openPdf}></label></div>
+      <div class="panel-header"><div><small>PUBLICATION</small><h2>PDF viewer</h2></div>{#if engineReady}<label class="auto-refresh"><input type="checkbox" bind:checked={autoRefresh}/> Auto refresh</label>{/if}<button disabled={busy||!engineReady} title={engineReady?'':'Preview is unavailable in this development build'} onclick={()=>render(false)}>Refresh</button><button disabled={busy} onclick={testViewer}>Test viewer</button><label class="file-button">Open PDF<input type="file" accept="application/pdf" onchange={openPdf}></label></div>
       {#if pdfData}
         {#key pdfData}<PdfViewer data={pdfData}/>{/key}
       {:else}
-        <div class="preview-empty"><div class="paper"><span>IMPRINT</span><strong>PUBLICATION<br>PREVIEW</strong><hr><p>Open a generated PDF to inspect its pages.</p></div><p>{engineStatus}</p></div>
+        <div class="preview-empty"><div class="paper"><span>IMPRINT</span><strong>PUBLICATION<br>PREVIEW</strong><hr><p>Open an existing PDF to inspect its pages.</p></div><p class="banner warn">{engineReady?engineStatus:'Live preview and PDF export are not available in this development build. You can still open an existing PDF here.'}</p></div>
       {/if}
     </aside>
   {/if}
 </div>
 
 </div>
-<div class="app-status" role="status"><span>{busy?'Working…':dirty?'Unsaved changes':'Ready'}</span><span>{message}</span></div>
+<div class="app-status {messageKind}" role="status"><span>{rendering?'Rendering…':busy?'Working…':saving?'Saving…':dirty?'Unsaved changes':'Ready'}</span><span class="msg">{message}</span></div>
+{#if dialog}
+  <div class="modal-backdrop" role="presentation" onkeydown={(e)=>{if(e.key==='Escape')dialog=null;}}>
+    <form class="modal" role="dialog" aria-modal="true" aria-label={dialog.mode==='rename'?'Rename':'Add'} onsubmit={(e)=>{e.preventDefault();void submitDialog();}}>
+      <h3>{dialog.mode==='rename'?'Rename display title':dialog.mode==='chapter'?'Add chapter':'Add section'}</h3>
+      {#if dialog.mode==='section'}<label>Section type<select bind:value={dialog.kind}><option value="front-matter">Front matter</option><option value="appendix">Appendix</option><option value="back-matter">Back matter</option></select></label>{/if}
+      <label>Title<input maxlength="160" bind:value={dialog.title}></label>
+      <p class="muted">Unsaved changes are saved first. {dialog.mode==='rename'?'Only the displayed title changes, not the file name.':''}</p>
+      <div class="toolbar"><button type="button" onclick={()=>dialog=null}>Cancel</button><button class="primary" type="submit" disabled={!dialog.title.trim()}>{dialog.mode==='rename'?'Rename':'Add'}</button></div>
+    </form>
+  </div>
+{/if}
+{#if closeAsk}
+  <div class="modal-backdrop" role="presentation">
+    <div class="modal" role="dialog" aria-modal="true" aria-label="Unsaved changes">
+      <h3>Unsaved changes</h3>
+      <p>{dirtyDocs.length} document{dirtyDocs.length===1?' has':'s have'} unsaved changes: {dirtyDocs.map(docName).join(', ')}.</p>
+      <div class="toolbar"><button onclick={()=>closeAsk=false}>Cancel</button><button class="danger" onclick={closeDiscard}>Discard and close</button><button class="primary" onclick={closeSaved}>Save all and close</button></div>
+    </div>
+  </div>
+{/if}

@@ -44,24 +44,66 @@ fn load(root: &Path) -> Result<Loaded, String> {
     let manifest = fs::read_to_string(resolve(&root, "book.json")?).map_err(|e| e.to_string())?;
     Ok(Loaded { book, drafts, stylesheet, manifest, root: root.to_str().ok_or("Non-UTF8 root")?.into() })
 }
+/// Re-reads a whole book from disk (after an outside change to book.json).
+#[tauri::command]
+pub fn reload_book(root: String) -> Result<Loaded, String> { load(Path::new(&root)) }
 #[tauri::command]
 pub async fn open_book() -> Result<Option<Loaded>, String> {
     let selected = rfd::AsyncFileDialog::new().set_title("Open book folder containing book.json").pick_folder().await;
     selected.map(|folder| load(folder.path())).transpose()
 }
-#[tauri::command]
-pub fn save_source(root: String, path: String, expected: String, content: String) -> Result<(), String> {
-    let root = Path::new(&root).canonicalize().map_err(|e| e.to_string())?;
+#[derive(Serialize, Debug)]
+pub struct SaveResult { path: String, bytes: usize }
+fn manifest_path_ok(book: &Book, path: &str) -> bool { path == book.css || book.sections.iter().any(|s| s.path == path) }
+/// Writes `content` to a manifest file through a temporary file in the same folder, refusing to overwrite a file
+/// that no longer matches `expected`, then re-reads the file and fails unless it equals `content` exactly.
+pub fn save_source_inner(root: &str, path: &str, expected: &str, content: &str) -> Result<SaveResult, String> {
+    let root = Path::new(root).canonicalize().map_err(|e| e.to_string())?;
     let book = read_book(&root)?;
-    if path != book.css && !book.sections.iter().any(|s| s.path == path) { return Err("File is not in the manifest".into()); }
-    let file = resolve(&root, &path)?;
-    if fs::read_to_string(&file).map_err(|e| e.to_string())? != expected { return Err("File changed on disk; reopen the book before saving.".into()); }
+    if !manifest_path_ok(&book, path) { return Err("File is not in the manifest".into()); }
+    let file = resolve(&root, path)?;
+    if fs::read_to_string(&file).map_err(|e| e.to_string())? != expected { return Err("File changed on disk; reload it before saving.".into()); }
     let mut temp = tempfile::NamedTempFile::new_in(file.parent().ok_or("Missing parent")?).map_err(|e| e.to_string())?;
     temp.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
     temp.as_file().sync_all().map_err(|e| e.to_string())?;
     if fs::read_to_string(&file).map_err(|e| e.to_string())? != expected { return Err("File changed during save.".into()); }
-    temp.persist(&file).map_err(|e| e.to_string())?;
-    Ok(())
+    temp.persist(&file).map_err(|e| format!("Could not replace {}: {}", file.display(), e.error))?;
+    let written = fs::read(&file).map_err(|e| format!("Saved, but could not verify {}: {e}", file.display()))?;
+    if written != content.as_bytes() { return Err(format!("Verification failed: {} does not contain the saved text.", file.display())); }
+    Ok(SaveResult { path: display_path(&file), bytes: written.len() })
+}
+/// Windows canonical paths carry a \\?\ prefix that users should not see.
+fn display_path(p: &Path) -> String {
+    let s = p.to_string_lossy().to_string();
+    if let Some(rest) = s.strip_prefix("\\\\?\\UNC\\") { format!("\\\\{rest}") } else if let Some(rest) = s.strip_prefix("\\\\?\\") { rest.to_string() } else { s }
+}
+#[tauri::command]
+pub fn save_source(root: String, path: String, expected: String, content: String) -> Result<SaveResult, String> {
+    save_source_inner(&root, &path, &expected, &content)
+}
+/// Returns the current on-disk text of a manifest file (for a safe reload after an external change).
+#[tauri::command]
+pub fn reload_source(root: String, path: String) -> Result<String, String> {
+    let root = Path::new(&root).canonicalize().map_err(|e| e.to_string())?;
+    let book = read_book(&root)?;
+    if !manifest_path_ok(&book, &path) { return Err("File is not in the manifest".into()); }
+    fs::read_to_string(resolve(&root, &path)?).map_err(|e| e.to_string())
+}
+#[derive(Deserialize)]
+pub struct Known { path: String, expected: String }
+/// Lists the paths (including "book.json") whose on-disk text no longer equals what the app last read or wrote.
+#[tauri::command]
+pub fn external_changes(root: String, known: Vec<Known>) -> Result<Vec<String>, String> {
+    let root = Path::new(&root).canonicalize().map_err(|e| e.to_string())?;
+    let mut changed = Vec::new();
+    for k in known {
+        let differs = match resolve(&root, &k.path).and_then(|f| fs::read_to_string(f).map_err(|e| e.to_string())) {
+            Ok(text) => text != k.expected,
+            Err(_) => true,
+        };
+        if differs { changed.push(k.path); }
+    }
+    Ok(changed)
 }
 
 #[derive(Deserialize)]
@@ -106,7 +148,7 @@ pub async fn create_book(title: String, author: String, template: String, page_s
 
 
 #[tauri::command]
-pub fn manage_section(root: String, expected: String, action: String, index: usize, title: String, kind: String) -> Result<Loaded, String> {
+pub fn manage_section(root: String, expected: String, action: String, index: usize, title: String, kind: String, to: Option<usize>) -> Result<Loaded, String> {
     let root = Path::new(&root).canonicalize().map_err(|e| e.to_string())?;
     let book = read_book(&root)?;
     let file = resolve(&root, "book.json")?;
@@ -134,6 +176,7 @@ pub fn manage_section(root: String, expected: String, action: String, index: usi
     } else {
         if index >= book.sections.len() { return Err("Invalid section index".into()); }
         match action.as_str() {
+            "move" if to.is_some_and(|t| t < sections.len()) => { let item = sections.remove(index); sections.insert(to.unwrap_or(index), item); },
             "up" if index>0 => sections.swap(index,index-1),
             "down" if index+1<sections.len() => sections.swap(index,index+1),
             "remove" if sections.len()>1 => { sections.remove(index); },
@@ -201,6 +244,49 @@ pub fn open_library_book(root:String, book_root:String) -> Result<Loaded,String>
     let library=scan_library(Path::new(&root))?;
     if !library.books.iter().any(|b| b.root==book_root) { return Err("Book is not in this library".into()); }
     load(Path::new(&book_root))
+}
+
+
+// ---- Remembered library location: an ordinary settings.json file in the app's config folder. ----
+#[derive(Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct Settings { #[serde(default)] library_root: Option<String> }
+fn settings_file(dir: &Path) -> PathBuf { dir.join("settings.json") }
+fn read_settings(dir: &Path) -> Settings {
+    fs::read_to_string(settings_file(dir)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+fn write_settings(dir: &Path, settings: &Settings) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    serde_json::to_writer_pretty(&mut temp, settings).map_err(|e| e.to_string())?;
+    temp.write_all(b"\n").map_err(|e| e.to_string())?;
+    temp.persist(settings_file(dir)).map_err(|e| e.error.to_string())?;
+    Ok(())
+}
+/// The remembered library, rescanned. `None` when no location is remembered or it no longer exists.
+pub fn load_remembered_library(dir: &Path) -> Result<Option<Library>, String> {
+    let Some(root) = read_settings(dir).library_root else { return Ok(None) };
+    if !Path::new(&root).is_dir() { return Err(format!("The remembered library folder is no longer available: {root}")); }
+    scan_library(Path::new(&root)).map(Some)
+}
+pub fn remember_library(dir: &Path, root: &Path) -> Result<Library, String> {
+    let library = scan_library(root)?;
+    write_settings(dir, &Settings { library_root: Some(library.root.clone()) })?;
+    Ok(library)
+}
+fn config_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    use tauri::Manager;
+    app.path().app_config_dir().map_err(|e| e.to_string())
+}
+/// Shows the remembered library without any dialog.
+#[tauri::command]
+pub fn load_library(app: tauri::AppHandle) -> Result<Option<Library>, String> { load_remembered_library(&config_dir(&app)?) }
+/// Native folder picker; remembers the chosen folder.
+#[tauri::command]
+pub async fn choose_library_location(app: tauri::AppHandle) -> Result<Option<Library>, String> {
+    let selected = rfd::AsyncFileDialog::new().set_title("Choose the folder that contains your book folders").pick_folder().await;
+    let dir = config_dir(&app)?;
+    selected.map(|folder| remember_library(&dir, folder.path())).transpose()
 }
 
 #[derive(Serialize)]
@@ -290,12 +376,12 @@ mod tests {
     #[test] fn section_edits_preserve_sources_and_metadata() {
         let dir=tempfile::tempdir().unwrap();
         let initial=create_package(dir.path(),"Test Book","Author","blank","letter").unwrap();
-        let added=manage_section(initial.root.clone(),initial.manifest,"add".into(),0,"New Chapter".into(),"chapter".into()).unwrap();
+        let added=manage_section(initial.root.clone(),initial.manifest,"add".into(),0,"New Chapter".into(),"chapter".into(),None).unwrap();
         assert_eq!(added.book.sections.len(),3);
         assert!(added.manifest.contains("Author"));
-        let moved=manage_section(added.root.clone(),added.manifest,"up".into(),2,String::new(),String::new()).unwrap();
+        let moved=manage_section(added.root.clone(),added.manifest,"up".into(),2,String::new(),String::new(),None).unwrap();
         assert!(moved.book.sections[1].path.ends_with("new-chapter.md"));
-        let removed=manage_section(moved.root.clone(),moved.manifest,"remove".into(),1,String::new(),String::new()).unwrap();
+        let removed=manage_section(moved.root.clone(),moved.manifest,"remove".into(),1,String::new(),String::new(),None).unwrap();
         assert_eq!(removed.book.sections.len(),2);
         assert!(dir.path().join("test-book/manuscript/chapters/new-chapter.md").exists());
     }
@@ -333,5 +419,123 @@ mod tests {
         fs::write(dir.path().join("a.md"), "external").unwrap();
         assert!(save_source(dir.path().to_string_lossy().into(), "a.md".into(), "old".into(), "new".into()).is_err());
         assert_eq!(fs::read_to_string(dir.path().join("a.md")).unwrap(), "external");
+    }
+
+    fn sample(dir: &Path) -> Loaded { create_package(dir, "Persist", "Author", "blank", "letter").unwrap() }
+    #[test] fn save_round_trip_is_exact_and_reports_the_real_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = sample(dir.path());
+        let section = book.book.sections[1].path.clone();
+        let file = dir.path().join("persist").join(&section);
+        let text = "# Introduction\n\nNew text \u{e9} \u{2014} with unicode\n\n  indented line  \n";
+        let result = save_source_inner(&book.root, &section, &book.drafts[1], text).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), text.as_bytes());
+        assert_eq!(result.bytes, text.len());
+        assert!(result.path.ends_with("01-introduction.md"), "{}", result.path);
+        assert!(!result.path.starts_with("\\\\?\\"));
+    }
+    #[test] fn save_preserves_crlf_text_exactly() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = sample(dir.path());
+        let section = book.book.sections[1].path.clone();
+        let crlf = "# Introduction\r\n\r\nWritten in an editor that uses CRLF.\r\n";
+        let first = save_source_inner(&book.root, &section, &book.drafts[1], crlf).unwrap();
+        assert_eq!(fs::read(&first.path).unwrap(), crlf.as_bytes());
+        let edited = "# Introduction\r\n\r\nEdited.\r\n";
+        save_source_inner(&book.root, &section, crlf, edited).unwrap();
+        assert_eq!(fs::read(&first.path).unwrap(), edited.as_bytes());
+    }
+    #[test] fn several_modified_documents_each_reach_their_own_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = sample(dir.path());
+        let a = (&book.book.sections[0].path, &book.drafts[0]);
+        let b = (&book.book.sections[1].path, &book.drafts[1]);
+        save_source_inner(&book.root, a.0, a.1, "# Title changed\n").unwrap();
+        save_source_inner(&book.root, b.0, b.1, "# Intro changed\n").unwrap();
+        save_source_inner(&book.root, &book.book.css, &book.stylesheet, "body{color:red}\n").unwrap();
+        let root = dir.path().join("persist");
+        assert_eq!(fs::read_to_string(root.join(a.0)).unwrap(), "# Title changed\n");
+        assert_eq!(fs::read_to_string(root.join(b.0)).unwrap(), "# Intro changed\n");
+        assert_eq!(fs::read_to_string(root.join(&book.book.css)).unwrap(), "body{color:red}\n");
+        // reopening shows what was saved
+        let reopened = load(&root).unwrap();
+        assert_eq!(reopened.drafts[1], "# Intro changed\n");
+    }
+    #[test] fn external_modification_blocks_the_save_and_can_be_reloaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = sample(dir.path());
+        let section = book.book.sections[1].path.clone();
+        let file = dir.path().join("persist").join(&section);
+        fs::write(&file, "# Edited in VS Code\n").unwrap();
+        let changed = external_changes(book.root.clone(), vec![Known { path: section.clone(), expected: book.drafts[1].clone() }, Known { path: book.book.css.clone(), expected: book.stylesheet.clone() }]).unwrap();
+        assert_eq!(changed, vec![section.clone()]);
+        let err = save_source_inner(&book.root, &section, &book.drafts[1], "# Mine\n").unwrap_err();
+        assert!(err.contains("changed on disk"), "{err}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "# Edited in VS Code\n", "the external edit must survive");
+        let disk = reload_source(book.root.clone(), section.clone()).unwrap();
+        assert_eq!(disk, "# Edited in VS Code\n");
+        save_source_inner(&book.root, &section, &disk, "# Mine, after reload\n").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "# Mine, after reload\n");
+    }
+    #[test] fn saving_succeeds_while_another_program_has_the_file_open_for_reading() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = sample(dir.path());
+        let section = book.book.sections[1].path.clone();
+        let file = dir.path().join("persist").join(&section);
+        let _held = fs::File::open(&file).unwrap(); // like an editor that has the file open
+        let result = save_source_inner(&book.root, &section, &book.drafts[1], "# While open\n");
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "# While open\n");
+    }
+    #[test] fn save_rejects_paths_outside_the_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = sample(dir.path());
+        fs::write(dir.path().join("persist/notes.md"), "x").unwrap();
+        assert!(save_source_inner(&book.root, "notes.md", "x", "y").is_err());
+        assert!(save_source_inner(&book.root, "../persist/book.json", "x", "y").is_err());
+    }
+    #[test] fn chapter_order_is_saved_in_the_manifest_and_unknown_metadata_survives() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = sample(dir.path());
+        let manifest_path = dir.path().join("persist/book.json");
+        let mut value: serde_json::Value = serde_json::from_str(&book.manifest).unwrap();
+        value["customField"] = serde_json::json!({"keep": [1, 2, 3]});
+        fs::write(&manifest_path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+        let manifest = fs::read_to_string(&manifest_path).unwrap();
+        let added = manage_section(book.root.clone(), manifest, "add".into(), 0, "Second".into(), "chapter".into(), None).unwrap();
+        let added = manage_section(added.root.clone(), added.manifest, "add".into(), 0, "Third".into(), "chapter".into(), None).unwrap();
+        let order = |l: &Loaded| l.book.sections.iter().map(|s| s.path.rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(order(&added), ["01-title.md", "01-introduction.md", "second.md", "third.md"]);
+        // drag the last chapter to the top
+        let moved = manage_section(added.root.clone(), added.manifest, "move".into(), 3, String::new(), String::new(), Some(0)).unwrap();
+        assert_eq!(order(&moved), ["third.md", "01-title.md", "01-introduction.md", "second.md"]);
+        let on_disk: serde_json::Value = serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
+        let saved: Vec<&str> = on_disk["sections"].as_array().unwrap().iter().map(|s| s["path"].as_str().unwrap().rsplit('/').next().unwrap()).collect();
+        assert_eq!(saved, ["third.md", "01-title.md", "01-introduction.md", "second.md"]);
+        assert_eq!(on_disk["customField"]["keep"], serde_json::json!([1, 2, 3]));
+        assert_eq!(on_disk["author"], "Author");
+        // out-of-range targets are rejected and change nothing
+        assert!(manage_section(moved.root.clone(), moved.manifest.clone(), "move".into(), 0, String::new(), String::new(), Some(9)).is_err());
+        // moving down a position, then removing keeps every source file
+        let removed = manage_section(moved.root.clone(), moved.manifest, "remove".into(), 0, String::new(), String::new(), None).unwrap();
+        assert_eq!(order(&removed), ["01-title.md", "01-introduction.md", "second.md"]);
+        assert!(dir.path().join("persist/manuscript/chapters/third.md").is_file(), "removal must keep the source file");
+    }
+    #[test] fn library_location_is_remembered_in_a_plain_settings_file() {
+        let books = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        create_package(books.path(), "Alpha", "A", "blank", "letter").unwrap();
+        fs::create_dir(books.path().join("broken")).unwrap();
+        fs::write(books.path().join("broken/book.json"), "{ not json").unwrap();
+        assert!(load_remembered_library(config.path()).unwrap().is_none());
+        let library = remember_library(config.path(), books.path()).unwrap();
+        assert_eq!(library.books.len(), 1);
+        assert_eq!(library.warnings.len(), 1, "the invalid package is reported");
+        let text = fs::read_to_string(config.path().join("settings.json")).unwrap();
+        assert!(text.contains("libraryRoot"), "{text}");
+        let again = load_remembered_library(config.path()).unwrap().unwrap();
+        assert_eq!(again.books[0].title, "Alpha");
+        drop(books);
+        assert!(load_remembered_library(config.path()).is_err(), "a vanished folder is reported, not ignored");
     }
 }

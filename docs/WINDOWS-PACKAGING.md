@@ -24,3 +24,7 @@ It was produced by the "Windows build" GitHub workflow and has not been verified
 The Blackbox implementation (node.exe, `engine/` folder, cached Chrome, `browser-path.txt`, reference PDF) is archived for
 reference in `docs/inherited/blackbox-publisher-a931f3e/`. Bundling a browser again needs owner approval and the pagination
 engine decision (D8, D9).
+
+## Portable artifact layout (remediation build)
+
+The workflow uploads the assembled folder directly, with no ZIP inside it. GitHub wraps the artifact in one ZIP for download: extract it once and run `cindrix-imprint.exe`. The folder holds the exe, `README.md`, `BUILD-INFO.txt` and `licenses/`.

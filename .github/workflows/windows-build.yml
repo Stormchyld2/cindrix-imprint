@@ -57,7 +57,7 @@ jobs:
             ForEach-Object { $_.packages } | Sort-Object name |
             ForEach-Object { "{0} {1}: {2}" -f $_.name, $_.version, $_.license } | Set-Content out/notices/cargo-licenses.txt
           Set-Content out/notices/README.txt "Generated lists of declared licences. They are not a legal review. The npm list covers production dependencies and is over-inclusive: @vivliostyle/cli (AGPL-3.0) is a dependency of the inherited PDF script but is not bundled in this package. Microsoft Edge WebView2 is a system component, not included."
-      - name: Assemble portable ZIP
+      - name: Assemble portable folder
         if: env.PACKAGE != 'installer'
         shell: pwsh
         run: |
@@ -67,20 +67,22 @@ jobs:
           Copy-Item docs/WINDOWS-PACKAGING.md "$dir/README.md"
           Copy-Item out/notices "$dir/licenses" -Recurse
           Copy-Item docs/inherited/blackbox-publisher-a931f3e/docs/THIRD-PARTY-LICENSES.md "$dir/licenses/INHERITED-THIRD-PARTY-LICENSES.md"
-          @("Cindrix Imprint portable build", "DEVELOPMENT BUILD: PDF engine not included; PDF preview and export unavailable.", "Commit: $env:GITHUB_SHA", "Built: $((Get-Date).ToUniversalTime().ToString('o'))", "Package option: $env:PACKAGE") | Set-Content "$dir/BUILD-INFO.txt"
-          Compress-Archive -Path "$dir/*" -DestinationPath out/CindrixImprint-portable-windows-x64.zip -Force
-      - name: Launch check (extract the ZIP elsewhere and start it)
+          @("Cindrix Imprint portable build", "DEVELOPMENT BUILD: live preview and PDF export are unavailable. Extract the downloaded artifact once, then run cindrix-imprint.exe.", "Commit: $env:GITHUB_SHA", "Built: $((Get-Date).ToUniversalTime().ToString('o'))", "Package option: $env:PACKAGE") | Set-Content "$dir/BUILD-INFO.txt"
+      - name: Launch check (copy the folder elsewhere and start it)
         if: env.PACKAGE != 'installer'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $target = Join-Path $env:RUNNER_TEMP 'portable-launch'
-          Expand-Archive out/CindrixImprint-portable-windows-x64.zip $target -Force
+          Copy-Item out/CindrixImprint-portable $target -Recurse -Force
           Get-ChildItem $target -Recurse -File | ForEach-Object { Write-Host $_.FullName.Substring($target.Length) }
+          foreach ($need in 'cindrix-imprint.exe','README.md','BUILD-INFO.txt','licenses') { if (-not (Test-Path (Join-Path $target $need))) { throw "Missing $need" } }
+          Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class W{[DllImport("user32.dll")]public static extern bool IsZoomed(IntPtr h);}'
           $p = Start-Process -FilePath (Join-Path $target 'cindrix-imprint.exe') -PassThru
           Start-Sleep -Seconds 15
           if ($p.HasExited) { throw "Application exited early with code $($p.ExitCode)" }
-          Write-Host "Application was still running after 15 s (window title: $($p.MainWindowTitle))"
+          $p.Refresh()
+          Write-Host "Still running after 15 s. Window title: $($p.MainWindowTitle). Maximized (IsZoomed): $([W]::IsZoomed($p.MainWindowHandle))"
           Stop-Process -Id $p.Id -Force
       - name: Collect installers
         if: env.PACKAGE != 'portable'
@@ -98,13 +100,13 @@ jobs:
             $lines += "- $($_.Name) ($([math]::Round($_.Length/1MB,2)) MB) SHA-256 $h"
           }
           $lines += ""
-          $lines += "Verified by this run: type-check, tests, migration register, cargo tests, build. Portable launch check: process still running after 15 s (not a functional test)."
+          $lines += "Verified by this run: type-check, tests, migration register, cargo tests, build. Portable launch check: folder copied elsewhere, process still running after 15 s, maximized state logged (not a functional test)."
           $lines += "Not verified: use of the application, offline operation on a clean machine, WebView2 absence behaviour."
           $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8
       - uses: actions/upload-artifact@v4
         with:
           name: cindrix-imprint-windows-${{ env.PACKAGE }}
           path: |
-            out/*.zip
-            out/installers/*
+            out/CindrixImprint-portable
+            out/installers
           if-no-files-found: error
