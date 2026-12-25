@@ -437,10 +437,11 @@
   // Sample artwork for the bundled sample workspace (no book folder): lets the Artwork Library and the picture tools be tried and tested.
   const svgArt = (a:string,b:string,label:string) => `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="600" height="400" fill="url(#g)"/><circle cx="300" cy="200" r="90" fill="none" stroke="#fff" stroke-width="10"/><path d="M0 400L220 250L360 340L600 160V400Z" fill="#fff" fill-opacity=".25"/><title>${label}</title></svg>`;
   const SAMPLE_ART: Record<string,string> = { 'artwork/sample-banner.svg': svgArt('#3d5f80','#a9c1d9','Sample banner'), 'artwork/sample-badge.svg': svgArt('#7a5c1e','#e0c98a','Sample badge') };
+  const sampleUrls: Record<string,string> = {}; // plain cache: filling it during rendering is allowed
   function resolveImage(path:string) {
     const key = rootRelative(path);
     if (imageUrls[key]) return imageUrls[key];
-    if (!root && SAMPLE_ART[key]) { imageUrls[key] = URL.createObjectURL(new Blob([SAMPLE_ART[key]], { type: 'image/svg+xml' })); return imageUrls[key]; }
+    if (!root && SAMPLE_ART[key]) return (sampleUrls[key] ??= URL.createObjectURL(new Blob([SAMPLE_ART[key]], { type: 'image/svg+xml' })));
     if (root && !loadingImages.has(key) && key.startsWith('artwork/')) {
       loadingImages.add(key);
       invoke<number[]>('read_artwork', { root, path: key }).then(bytes => {
@@ -475,10 +476,11 @@
     return out;
   });
   const artMissing = $derived(root ? Object.keys(artUsage).filter(p => p.startsWith('artwork/') && !artItems.some(i => i.path === p)) : []);
-  const sharedUrls: Record<string,string> = $state({});
+  const sharedUrls: Record<string,string> = {}; let sharedTick = $state(0); // plain cache + a counter so thumbnails appear when loaded
   function artThumb(i: ArtItem): string {
     if (i.scope === 'book') return resolveImage(i.path);
-    if (sharedUrls[i.path] === undefined) { sharedUrls[i.path] = ''; invoke<number[]>('shared_artwork_read', { path: i.path }).then(b => { const ext = i.path.split('.').at(-1)!.toLowerCase(); sharedUrls[i.path] = URL.createObjectURL(new Blob([new Uint8Array(b)], { type: ext === 'svg' ? 'image/svg+xml' : `image/${ext === 'jpg' ? 'jpeg' : ext}` })); }).catch(() => {}); }
+    void sharedTick;
+    if (sharedUrls[i.path] === undefined) { sharedUrls[i.path] = ''; invoke<number[]>('shared_artwork_read', { path: i.path }).then(b => { const ext = i.path.split('.').at(-1)!.toLowerCase(); sharedUrls[i.path] = URL.createObjectURL(new Blob([new Uint8Array(b)], { type: ext === 'svg' ? 'image/svg+xml' : `image/${ext === 'jpg' ? 'jpeg' : ext}` })); sharedTick++; }).catch(() => {}); }
     return sharedUrls[i.path] ?? '';
   }
   function setArtPrefs(p: Partial<ArtworkPrefs>) { artPrefs = { ...artPrefs, ...p }; scheduleWorkspaceSave(); }
