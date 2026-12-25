@@ -198,6 +198,10 @@ document.addEventListener('drop', async (e) => {
   if (!art && !files.length) return;
   post({ job: JOB, type: 'drop', art: art || null, files, to: tg?.pos ?? null, after: tg?.after ?? true, side: tg?.side ?? 'center' });
 });
+out.addEventListener('dblclick', (e) => {
+  const t = e.target as Element; if (t.closest('img[data-path]')) return;
+  const pos = posOf(t); if (pos) post({ job: JOB, type: 'edit', ...pos });
+});
 window.addEventListener('resize', () => { fit(); drawHandles(); });
 window.addEventListener('message', async (e) => {
   const m = e.data; if (!m || typeof m.job !== 'number') return;

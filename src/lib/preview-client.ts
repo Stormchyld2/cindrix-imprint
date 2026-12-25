@@ -5,6 +5,7 @@ export type PageAction =
   | { type: 'resize'; sel: Sel; width: number }
   | { type: 'move'; sel: Sel; to: Pos | null; after: boolean; side: 'left' | 'right' | 'center'; page: number; x: number; y: number; fixed: boolean }
   | { type: 'remove'; sel: Sel }
+  | ({ type: 'edit' } & Pos)
   | { type: 'drop'; art: string | null; files: { name: string; bytes: ArrayBuffer }[]; to: Pos | null; after: boolean; side: 'left' | 'right' | 'center' };
 export interface RenderInfo { pages: number; renderMs: number; error?: string; }
 let nextId = 1;
@@ -32,7 +33,7 @@ class FrameJob {
     if (d?.type === 'ready') { if (e.source !== this.el.contentWindow) return; }
     else if (d?.job !== this.id) return;
     if (d.type === 'click') { this.onClick(d); return; }
-    if (['resize', 'move', 'remove', 'drop'].includes(d.type)) { this.onAction(d); return; }
+    if (['resize', 'move', 'remove', 'drop', 'edit'].includes(d.type)) { this.onAction(d); return; }
     this.waiting.get(d?.type)?.(d);
   }
   private call<T>(type: string, payload: object, reply: string): Promise<T> {

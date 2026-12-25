@@ -11,7 +11,7 @@
   import PdfViewer from './components/PdfViewer.svelte';
   import { renderDocument } from './lib/markdown-render';
   import { parseAttrs, updateImageInLine, locateImage, type ImageAttrs } from './lib/image-attrs';
-  import { insertImage, moveImage, removeImage, imageMarkdown } from './lib/image-edit';
+  import { insertImage, moveImage, removeImage, imageMarkdown, blockEnd } from './lib/image-edit';
   import { PreviewScheduler, type ClickInfo, type PageAction, type Sel } from './lib/preview-client';
   import { tick } from 'svelte';
   import { onMount } from 'svelte';
@@ -363,7 +363,20 @@
     if (editDoc(imageSel.doc, t => removeImage(t, imageSel!.line, imageSel!.index))) say('Image removed from the Markdown. The file in artwork/ is kept. Undo (Ctrl+Z) in the editor brings it back.', 'ok');
     imageSel = null;
   }
+  // Double-click a paragraph on the page to edit its Markdown right there; every keystroke goes into the editor text.
+  let blockEdit = $state<null|{doc:number;line:number;text:string}>(null);
+  function openBlockEdit(doc:number, line:number) {
+    const ed = editors[doc]; if (!ed) return;
+    const lines = ed.getText().split('\n'); const end = blockEnd(lines, line);
+    blockEdit = { doc, line, text: lines.slice(line - 1, end).join('\n') };
+  }
+  function blockEdited(text:string) {
+    if (!blockEdit) return;
+    const { doc, line } = blockEdit; blockEdit = { doc, line, text };
+    editDoc(doc, t => { const lines = t.split('\n'); const end = blockEnd(lines, line); return [...lines.slice(0, line - 1), ...text.split('\n'), ...lines.slice(end)].join('\n'); });
+  }
   async function onPageAction(a: PageAction) {
+    if (a.type === 'edit') { openBlockEdit(a.doc, a.line); return; }
     if (a.type === 'remove') { imageSel = { ...a.sel, path: imageSel?.path ?? '', attrs: {} }; removeSelected(); return; }
     if (a.type === 'resize') {
       if (changeImageAt(a.sel, at => ({ ...at, width: a.width })) && imageSel) imageSel = { ...imageSel, attrs: { ...imageSel.attrs, width: a.width } };
@@ -628,6 +641,9 @@
             </span>
             <button onclick={()=>changeImage(()=>({}))}>Reset</button><button class="danger" onclick={removeSelected} title="Remove from the Markdown (the file stays in artwork/)">Remove</button><button onclick={()=>imageSel=null}>Close</button>
           </div>
+        {/if}
+        {#if blockEdit}
+          <div class="block-edit" role="group" aria-label="Edit paragraph"><textarea rows="4" value={blockEdit.text} oninput={(e)=>blockEdited(e.currentTarget.value)} onkeydown={(e)=>{if(e.key==='Escape')blockEdit=null;}}></textarea><button onclick={()=>blockEdit=null}>Done</button></div>
         {/if}
         <div class="page-host" bind:this={previewHost}></div>
         <div class="page-info" role="status">{pageInfo || 'Pages update as you type. PDF export is not available in this development build.'}</div>

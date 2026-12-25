@@ -32,7 +32,7 @@ if (process.env.PROBE) { const [para, attrs] = process.env.PROBE.split('|'); con
   await page.getByRole('button', { name: /Open book/ }).first().click();
   const frame = () => page.frames().find((f) => f.url().includes('preview-frame') && f !== page.mainFrame());
   const settle = async () => { await page.waitForTimeout(1500); await page.waitForFunction(() => /pages? ·/.test(document.querySelector('.page-info').textContent), null, { timeout: 60000 }); await page.waitForTimeout(1800); };
-  if (process.env.PROBE) { const t0 = Date.now(); await page.waitForFunction(() => /pages? ·/.test(document.querySelector('.page-info').textContent), null, { timeout: 60000 }).catch(() => console.log('PROBE timeout')); console.log('probe', process.env.PROBE, 'ready in', Date.now() - t0, 'ms', await page.textContent('.page-info').catch(() => '?')); process.exit(0); }
+  if (process.env.PROBE) { const t0 = Date.now(); await page.waitForFunction(() => /pages? ·/.test(document.querySelector('.page-info').textContent), null, { timeout: 60000 }).catch(() => console.log('PROBE timeout')); await page.waitForTimeout(1500); console.log('probe image on page', await frame().evaluate(() => { const i = document.querySelector('img[data-path]'); return i ? [...document.querySelectorAll('.pagedjs_page')].indexOf(i.closest('.pagedjs_page')) + 1 : 0; }), 'words', await frame().evaluate(() => (document.body.innerText.match(/W\d{5}/g) || []).length)); console.log('probe', process.env.PROBE, 'ready in', Date.now() - t0, 'ms', await page.textContent('.page-info').catch(() => '?')); process.exit(0); }
   await settle();
   const snapshot = () => frame().evaluate(() => {
     const pages = [...document.querySelectorAll('.pagedjs_page')];
@@ -109,6 +109,16 @@ if (process.env.PROBE) { const [para, attrs] = process.env.PROBE.split('|'); con
   // 5. undo in the editor brings the image back
   await page.locator('.editor-slot:not([hidden]) .cm-content').click(); await page.keyboard.press('Control+z'); await settle();
   s = await snapshot(); all = verify('undo restores the image', s, base) && s.imgPage > 0 && all;
+  // 6. edit a paragraph on the page itself: double-click, type; the Markdown changes and the pages follow
+  await frame().evaluate(() => document.querySelectorAll('.pagedjs_page')[2].scrollIntoView({ block: 'center' }));
+  const para = await frame().evaluate(() => { const e = document.querySelectorAll('.pagedjs_page')[2].querySelector('.pagedjs_page_content p[data-src]'); const r = e.getBoundingClientRect(); return { x: r.left + 30, y: r.top + 8 }; });
+  f = await fb(); await page.mouse.dblclick(f.x + para.x, f.y + para.y);
+  await page.locator('.block-edit textarea').waitFor({ timeout: 5000 });
+  await page.locator('.block-edit textarea').press('Control+End'); await page.keyboard.type(' ONPAGEEDIT');
+  await settle();
+  const inPages = await frame().evaluate(() => document.body.innerText.includes('ONPAGEEDIT'));
+  const inMd = (await mdText()).includes(' ONPAGEEDIT');
+  console.log(`${inPages && inMd ? 'PASS' : 'FAIL'} on-page text edit: text reached the Markdown=${inMd}, pages show it=${inPages}`); all = inPages && inMd && all;
   await page.screenshot({ path: '/tmp/e2e-preview.png' });
   console.log(all ? 'ALL PASSED' : 'SOME FAILED', errs.length ? errs : 'no page errors');
   await b.close(); process.exit(all ? 0 : 1);
