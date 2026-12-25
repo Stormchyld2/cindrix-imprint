@@ -43,7 +43,7 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
     const f = await frame();
     return { pages: await f.locator('.pagedjs_page').count(), text: (await f.locator('body').innerText({timeout:1000})).length };
   };
-  const waitPages = async (marker = '') => {
+  const waitPages = async (marker = '', previousFrame = null) => {
     const deadline = Date.now() + 60000;
     let state = {};
     while (Date.now() < deadline) {
@@ -55,7 +55,7 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
         try {
           state = {...state, ...await pagesIn()};
           if (marker) state.marker = (await (await frame()).locator('body').innerText({timeout:1000})).includes(marker);
-          if (/pages? ·/.test(status) && state.pages > 0 && state.text > 100 && (!marker || state.marker)) return;
+          if (/pages? ·/.test(status) && state.pages > 0 && state.text > 100 && (!marker || state.marker) && (!previousFrame || (await frame()) !== previousFrame)) return;
         } catch (e) {
           if (!/detached|Timeout|Execution context was destroyed|Visible preview frame unavailable/i.test(String(e))) throw e;
           state.transient = String(e);
@@ -73,7 +73,8 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
   await waitPages('NATIVEPREVIEWCHECK');
   const typed = await (await frame()).evaluate(() => document.body.innerText.includes('NATIVEPREVIEWCHECK'));
   check('typing updates the pages without saving', typed);
-  await page.getByRole('button', { name: /Refresh page preview/ }).click(); await waitPages('NATIVEPREVIEWCHECK');
+  const previousFrame = await frame();
+  await page.getByRole('button', { name: /Refresh page preview/ }).click(); await waitPages('NATIVEPREVIEWCHECK', previousFrame);
   s = await pagesIn(); check('manual Render refreshes the pages', s.pages > 0 && !(await page.locator('.banner.error').count()), `pages=${s.pages} info="${await info()}"`);
   const mapped = await (await frame()).evaluate(() => document.querySelectorAll('[data-src]').length); check('source-line mapping present', mapped > 3, `blocks=${mapped}`);
   const fits = async () => (await frame()).evaluate(() => {

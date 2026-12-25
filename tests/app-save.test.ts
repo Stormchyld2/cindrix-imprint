@@ -36,6 +36,14 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
+// JSDOM has no layout engine. Supply only missing Range geometry for CodeMirror;
+// real geometry remains covered by the native WebView2 checks.
+if (!Range.prototype.getClientRects) Object.defineProperty(Range.prototype, "getClientRects", {
+  configurable: true, value: () => Object.assign([], { item: () => null }),
+});
+if (!Range.prototype.getBoundingClientRect) Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+  configurable: true, value: () => new DOMRect(),
+});
 let app: any;
 beforeEach(() => {
   fs.clear(); calls.length = 0; extChanged = []; swapped = false;

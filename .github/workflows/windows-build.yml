@@ -81,10 +81,21 @@ jobs:
           }
       - name: Compile production portable executable
         if: env.PACKAGE == 'portable'
-        run: npx tauri build --no-bundle -- --locked
+        shell: pwsh
+        run: |
+          npx tauri build --no-bundle -- --locked
+          if ($LASTEXITCODE -ne 0) { throw 'Production compilation failed' }
+          $binary = 'src-tauri/target/release/cindrix-imprint.exe'
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path $binary))
+          if ([Text.Encoding]::ASCII.GetString($bytes).Contains('IMPRINT_CDP_PORT')) { throw 'Validation code found in production executable' }
       - name: Build installers after validation
         if: env.PACKAGE == 'installer' || env.PACKAGE == 'both'
-        run: npx tauri build -- --locked
+        shell: pwsh
+        run: |
+          npx tauri build -- --locked
+          if ($LASTEXITCODE -ne 0) { throw 'Production compilation failed' }
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path 'src-tauri/target/release/cindrix-imprint.exe'))
+          if ([Text.Encoding]::ASCII.GetString($bytes).Contains('IMPRINT_CDP_PORT')) { throw 'Validation code found in production executable' }
       - name: Collect third-party notices
         if: env.PACKAGE == 'portable' || env.PACKAGE == 'both'
         shell: pwsh
