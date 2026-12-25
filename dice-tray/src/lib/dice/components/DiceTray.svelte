@@ -31,7 +31,7 @@
   import DiceSettings from "./DiceSettings.svelte";
   import DiceStage from "./DiceStage.svelte";
   import DieGlyph from "./DieGlyph.svelte";
-  import appLogo from "../../../assets/blackbox-protocol-logo.svg";
+  import appLogo from "../../../assets/file_000000004730821098a53c0c54e52d7d.png";
 
   let {
     createRenderer,
@@ -797,7 +797,7 @@
     flex: 1 1 auto;
     min-height: 120px;
   }
-  /* The Blackbox Protocol mark printed into the mat: muted, behind the dice canvas,
+  /* The Cindrix Games mark printed into the mat: muted, behind the dice canvas,
      never the focal point and never in the way of input. */
   .dice-tray__mat-logo {
     position: absolute;
