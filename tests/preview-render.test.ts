@@ -71,3 +71,26 @@ test("a floated image is placed at the start of the next paragraph and keeps its
   const html = renderDocument("Intro.\n\n![m](a.png){width=30 align=left}\n\nNext paragraph.\n");
   expect(html).toMatch(/<p data-src="5"><img data-src="3"[^>]*float:left[^>]*>Next paragraph/);
 });
+
+test("Homebrewery-style blocks, spans, tables, definition lists and column breaks render and keep source lines", () => {
+  const html = renderDocument("# T\n\n{{callout,#note,color:red\n**Careful** here.\n\n- one\n}}\n\nPlain with {{mark inline text}} and H^^2^^O x^2^.\n\n\\column\n\nTerm :: Meaning\n\n|a|b|\n|-|-|\n|1|2|\n\n:::\n");
+  expect(html).toMatch(/<div data-src="3" class="block callout" id="note" style="color:red;">/);
+  expect(html).toContain("<strong>Careful</strong>");
+  expect(html).toContain('<span class="inline-block mark">inline text</span>');
+  expect(html).toContain("<sub>2</sub>");
+  expect(html).toContain("<sup>2</sup>");
+  expect(html).toContain('class="column-break"');
+  expect(html).toContain("<dl");
+  expect(html).toContain("<table");
+  expect(html).toContain('<div class="blank">');
+  expect(renderDocument("{{x,background:url(http://evil/a.png) hi}}")).not.toContain("url(");
+  expect(renderDocument("A\n\n\\page\n\nB")).toContain("break-after:page");
+});
+
+import { snippetInsertion, MARKDOWN_SNIPPETS, CSS_SNIPPETS } from "../src/lib/snippets";
+test("snippets insert with blank-line padding and every Markdown snippet renders", () => {
+  expect(snippetInsertion("\\column", "text", "more")).toBe("\n\n\\column\n\n");
+  expect(snippetInsertion("{{a b}}", "x ", " y", true)).toBe("{{a b}}");
+  for (const s of MARKDOWN_SNIPPETS) expect(renderDocument(s.text)).not.toBe("");
+  expect(CSS_SNIPPETS.map((s) => s.label)).toContain("Page numbers (footer)");
+});

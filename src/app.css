@@ -53,3 +53,6 @@ button.danger,.icon-btn.danger:hover{border-color:var(--danger);color:var(--dang
 .art img{width:100%;height:56px;object-fit:cover;border-radius:3px}.art span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .block-edit{display:flex;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--bg-panel)}
 .block-edit textarea{flex:1;background:var(--bg-main);color:var(--text);border:1px solid var(--accent);border-radius:5px;padding:6px;font:13px ui-monospace,monospace;resize:vertical}
+.snippet-menu{position:relative}.menu-label{font-size:12px}
+.snippet-list{position:absolute;top:100%;left:0;z-index:30;min-width:260px;max-height:60vh;overflow:auto;background:var(--bg-panel);border:1px solid var(--border);border-radius:6px;padding:4px;display:grid}
+.snippet-list button{display:grid;justify-items:start;text-align:left;border:0;background:transparent;padding:6px 8px;gap:0}.snippet-list small{color:var(--text-2)}

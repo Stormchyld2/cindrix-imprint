@@ -67,6 +67,7 @@ jobs:
           Copy-Item docs/WINDOWS-PACKAGING.md "$dir/README.md"
           Copy-Item out/notices "$dir/licenses" -Recurse
           Copy-Item docs/inherited/blackbox-publisher-a931f3e/docs/THIRD-PARTY-LICENSES.md "$dir/licenses/INHERITED-THIRD-PARTY-LICENSES.md"
+          Copy-Item docs/third-party/* "$dir/licenses/"
           @("Cindrix Imprint portable build", "DEVELOPMENT BUILD: live preview and PDF export are unavailable. Extract the downloaded artifact once, then run cindrix-imprint.exe.", "Commit: $env:GITHUB_SHA", "Built: $((Get-Date).ToUniversalTime().ToString('o'))", "Package option: $env:PACKAGE") | Set-Content "$dir/BUILD-INFO.txt"
       - name: Launch check (copy the folder elsewhere and start it)
         if: env.PACKAGE != 'installer'

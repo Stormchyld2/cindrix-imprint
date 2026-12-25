@@ -11,6 +11,7 @@
   import PdfViewer from './components/PdfViewer.svelte';
   import { renderDocument } from './lib/markdown-render';
   import { parseAttrs, updateImageInLine, locateImage, type ImageAttrs } from './lib/image-attrs';
+  import { BLOCK_CSS } from './lib/snippets';
   import { insertImage, moveImage, removeImage, imageMarkdown, blockEnd } from './lib/image-edit';
   import { PreviewScheduler, type ClickInfo, type PageAction, type Sel } from './lib/preview-client';
   import { tick } from 'svelte';
@@ -322,7 +323,7 @@
     if (!previewHost || view !== 'workspace' || !preview || previewMode !== 'pages') return;
     if (!scheduler) scheduler = new PreviewScheduler(previewHost, i => { pageInfo = i.error ? `Preview error: ${i.error}` : `${i.pages} page${i.pages === 1 ? '' : 's'} · rendered in ${i.renderMs} ms`; }, onPageClick, onPageAction);
     void imageUrls; void session;
-    scheduler.request(bookBody(), stylesheet);
+    scheduler.request(bookBody(), (/\.callout|\.sidebar/.test(stylesheet) ? '' : BLOCK_CSS) + stylesheet);
   });
   $effect(() => () => { scheduler?.destroy(); scheduler = undefined; });
   let imageSel = $state<null|{doc:number;line:number;index:number;path:string;attrs:ImageAttrs}>(null);

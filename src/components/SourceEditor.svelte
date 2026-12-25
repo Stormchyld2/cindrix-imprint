@@ -10,7 +10,8 @@
  import {tags} from '@lezer/highlight';
  import {undo,redo} from '@codemirror/commands';
  import {openSearchPanel} from '@codemirror/search';
- import {Heading2,Bold,Italic,List,Image as ImageIcon,Table2,Undo2,Redo2,Search} from 'lucide-svelte';
+ import {Plus,Heading2,Bold,Italic,List,Image as ImageIcon,Table2,Undo2,Redo2,Search} from 'lucide-svelte';
+ import {MARKDOWN_SNIPPETS,CSS_SNIPPETS,snippetInsertion} from '../lib/snippets';
  import {buildMarkdownTable,tableInsertion,clampTable,TABLE_LIMITS} from '../lib/markdown-table';
  let {value,mode,disabled,onchange,oncursor,importImages}:{value:string;mode:'Markdown'|'CSS';disabled:boolean;onchange:(v:string)=>void;oncursor?:(line:number)=>void;importImages?:(files:File[])=>Promise<string[]>}=$props();
  // Used by the page preview (bidirectional editing) through bind:this.
@@ -79,6 +80,13 @@ export function getText():string{return view?view.state.doc.toString():value;}
    const text=view.state.sliceDoc(from,to)||fallback;
    view.dispatch({changes:{from,to,insert:before+text+after},selection:{anchor:from+before.length,head:from+before.length+text.length}});view.focus();
  }
+ let snippetsOpen=$state(false);
+ function insertSnippet(sn:{text:string;inline?:boolean}){
+   if(!view||disabled)return;snippetsOpen=false;
+   const {from,to}=view.state.selection.main;const doc=view.state.doc;
+   const ins=snippetInsertion(sn.text,doc.sliceString(0,from),doc.sliceString(to),!!sn.inline);
+   view.dispatch({changes:{from,to,insert:ins},selection:{anchor:from+ins.length}});view.focus();
+ }
  // Table dialog
  let tableOpen=$state(false);
  let tableColumns=$state(3);
@@ -108,6 +116,9 @@ export function getText():string{return view?view.state.doc.toString():value;}
  <button class="icon-btn" title="Insert table…" aria-label="Insert table" disabled={disabled} onclick={openTable}><Table2 size={17}/></button>
  <span class="toolbar-sep"></span>
  {/if}
+ <div class="snippet-menu"><button class="icon-btn" title={mode==='CSS'?'Insert a style snippet':'Insert a block, break or note'} aria-label="Insert snippet" aria-expanded={snippetsOpen} disabled={disabled} onclick={()=>snippetsOpen=!snippetsOpen}><Plus size={17}/> <span class="menu-label">Insert</span></button>
+  {#if snippetsOpen}<div class="snippet-list" role="menu">{#each (mode==='CSS'?CSS_SNIPPETS:MARKDOWN_SNIPPETS) as sn (sn.label)}<button role="menuitem" title={sn.hint} onclick={()=>insertSnippet(sn)}><strong>{sn.label}</strong><small>{sn.hint}</small></button>{/each}</div>{/if}</div>
+ <span class="toolbar-sep"></span>
  <button class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={disabled} onclick={()=>{if(view)undo(view);}}><Undo2 size={17}/></button>
  <button class="icon-btn" title="Redo (Ctrl+Y or Ctrl+Shift+Z)" aria-label="Redo" disabled={disabled} onclick={()=>{if(view)redo(view);}}><Redo2 size={17}/></button>
  <button class="icon-btn" title="Find and replace (Ctrl+F)" aria-label="Find and replace" onclick={()=>{if(view)openSearchPanel(view);}}><Search size={17}/></button>

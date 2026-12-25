@@ -25,6 +25,12 @@ implementation work.**
 Used only in `experiments/live-preview/` as throwaway proof of concept. Not part of the application.
 Paged.js 0.5.0 (MIT), `@vivliostyle/core` 2.47.2 (AGPL-3.0), marked 14 (MIT), Svelte 5 (MIT). Results: `docs/research/RENDERER-ASSESSMENT.md` and `experiments/live-preview/results/`. No decision made (D8, D9).
 
+## Homebrewery / marked-hbfm (selective reuse, 2026-12-25)
+
+Source: github.com/naturalcrit/homebrewery at eafaba4 (MIT, Copyright (c) 2016 Scott Tolksdorf); marked-hbfm 1.0.3 (MIT per package.json, no licence file shipped). Licence text kept in `docs/third-party/HOMEBREWERY-LICENSE.txt` and copied into the portable build's `licenses/`.
+Reused: the `{{...}}` span and block grammar, `processStyleTags` and the `:::` blank lines, adapted in `src/lib/hbfm-extensions.ts` (TypeScript, lodash removed, `url()` styles refused). npm packages added (all MIT): `marked-extended-tables`, `marked-definition-lists`, `marked-subsuper-text`. Not imported: the Homebrewery app, React UI, themes, fonts, icon sets.
+Tests: `tests/preview-render.test.ts`; GUI run `scripts/e2e-homebrewery.cjs`. Unverified: Windows.
+
 ## Template for new entries
 
 Source repository and exact revision; files reused; dependency closure; copyright and licence (and asset rights);

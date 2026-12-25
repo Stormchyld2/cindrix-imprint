@@ -44,6 +44,9 @@
     "codemirror": "^6.0.1",
     "lucide-svelte": "^0.468.0",
     "marked": "^14.1.4",
+    "marked-definition-lists": "^1.0.1",
+    "marked-extended-tables": "^2.0.1",
+    "marked-subsuper-text": "^1.0.4",
     "pagedjs": "^0.5.0",
     "pdfjs-dist": "^5.4.0",
     "svelte": "^5.0.0"
