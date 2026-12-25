@@ -1,17 +1,36 @@
 import { Previewer } from 'pagedjs';
 
-// Runs inside the preview iframe. All messages carry the job id of the render they belong to.
+// Runs inside the preview iframe. The pages are derived from the Markdown; this file only reports what the user did
+// (click, resize, move, drop, delete) to the app, which edits the Markdown. It never edits the pages as a document.
+const wrap = document.getElementById('wrap')!;
 const out = document.getElementById('out')!;
 type Pos = { doc: number; line: number };
+type Sel = Pos & { index: number };
+let scale = 1;
+let selected: HTMLImageElement | null = null;
+const handlesEl = document.createElement('div');
+handlesEl.id = 'handles';
+document.body.appendChild(handlesEl);
+
 function posOf(el: Element): Pos | null {
-  const src = el.closest('[data-src]'); const doc = el.closest('[data-doc]');
+  const src = el.closest('[data-src]'), doc = el.closest('[data-doc]');
   if (!src || !doc) return null;
   return { doc: Number(doc.getAttribute('data-doc')), line: Number(src.getAttribute('data-src')) };
 }
-function anchor(): Pos | null {
-  for (const e of out.querySelectorAll('.pagedjs_page_content [data-src]')) {
-    if (e.getBoundingClientRect().bottom > 4) return posOf(e);
+function selOf(img: HTMLImageElement): Sel | null {
+  const pos = posOf(img); if (!pos) return null;
+  const block = img.closest('[data-src]')!;
+  const index = block === img ? 0 : [...block.querySelectorAll('img[data-path]')].indexOf(img);
+  return { ...pos, index: Math.max(0, index) };
+}
+function imageAt(sel: Sel): HTMLImageElement | null {
+  for (const img of out.querySelectorAll<HTMLImageElement>('img[data-path]')) {
+    const s = selOf(img); if (s && s.doc === sel.doc && s.line === sel.line && s.index === sel.index) return img;
   }
+  return null;
+}
+function anchor(): Pos | null {
+  for (const e of out.querySelectorAll('.pagedjs_page_content [data-src]')) if (e.getBoundingClientRect().bottom > 4) return posOf(e);
   return null;
 }
 function find(pos: Pos): Element | null {
@@ -22,54 +41,169 @@ function find(pos: Pos): Element | null {
   }
   return best;
 }
-function reveal(pos: Pos, center: boolean) {
-  const el = find(pos); if (!el) return false;
-  el.scrollIntoView({ block: center ? 'center' : 'start' });
-  return true;
-}
+function reveal(pos: Pos, center: boolean) { const el = find(pos); if (!el) return false; el.scrollIntoView({ block: center ? 'center' : 'start' }); return true; }
 function flash(pos: Pos) {
   out.querySelectorAll('.imprint-hit').forEach((e) => e.classList.remove('imprint-hit'));
   const el = find(pos); if (!el) return;
   el.classList.add('imprint-hit'); setTimeout(() => el.classList.remove('imprint-hit'), 1200);
 }
+function post(m: object) { parent.postMessage(m, '*'); }
+let JOB = 0;
+
 /** Scales the pages down to the pane width (never up) so a letter page is not cut off in a narrow split. */
 function fit() {
   const page = out.querySelector('.pagedjs_page') as HTMLElement | null;
-  (out.style as CSSStyleDeclaration & { zoom: string }).zoom = '1';
+  out.style.transform = ''; out.style.width = '';
   if (!page) return;
   const width = page.getBoundingClientRect().width;
-  (out.style as CSSStyleDeclaration & { zoom: string }).zoom = String(Math.min(1, (window.innerWidth - 24) / width));
+  scale = Math.min(1, (window.innerWidth - 24) / width);
+  out.style.transformOrigin = '0 0'; out.style.transform = `scale(${scale})`; out.style.width = `${100 / scale}%`;
+  wrap.style.height = `${out.offsetHeight * scale}px`;
 }
-window.addEventListener('resize', fit);
-function post(m: object) { parent.postMessage(m, '*'); }
-let JOB = 0;
-async function render(body: string, css: string, a: Pos | null) {
+/** Fixed-page images are taken out of the text flow and placed on their page, so they overlay it and never reflow it. */
+function placeFixed() {
+  const pages = [...out.querySelectorAll<HTMLElement>('.pagedjs_page_content')];
+  out.querySelectorAll<HTMLImageElement>('img[data-fixed-page]').forEach((img) => {
+    const n = Math.min(pages.length, Number(img.getAttribute('data-fixed-page'))) - 1;
+    const host = pages[n]; if (!host) return;
+    host.style.position = 'relative';
+    host.appendChild(img);
+  });
+}
+async function render(body: string, css: string, a: Pos | null, sel: Sel | null) {
   const t0 = performance.now();
-  out.innerHTML = '';
+  out.innerHTML = ''; selected = null; handlesEl.innerHTML = '';
   const previewer = new Previewer();
   await previewer.preview(body, [{ 'book.css': css }], out);
-  fit();
+  placeFixed(); fit();
   if (a) reveal(a, false);
+  if (sel) { const img = imageAt(sel); if (img) select(img); }
   return { pages: out.querySelectorAll('.pagedjs_page').length, renderMs: Math.round(performance.now() - t0) };
 }
+
+// ---- selection, handles ---------------------------------------------------------------------------------------
+function select(img: HTMLImageElement | null) {
+  if (img !== selected) handlesEl.innerHTML = '';
+  out.querySelectorAll('img.imprint-selected').forEach((i) => i.classList.remove('imprint-selected'));
+  selected = img; img?.classList.add('imprint-selected'); drawHandles();
+}
+function drawHandles() {
+  if (!selected) { handlesEl.innerHTML = ''; return; }
+  const r = selected.getBoundingClientRect();
+  handlesEl.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;pointer-events:none;z-index:50`;
+  if (handlesEl.childElementCount) return; // keep the same elements while dragging
+  for (const c of ['nw', 'ne', 'sw', 'se']) {
+    const h = document.createElement('div');
+    h.className = 'handle'; h.dataset.corner = c;
+    h.style.cssText = `position:absolute;width:12px;height:12px;background:#4682B4;border:2px solid #fff;border-radius:2px;pointer-events:auto;cursor:${c === 'nw' || c === 'se' ? 'nwse-resize' : 'nesw-resize'};${c[0] === 'n' ? 'top:-7px' : 'bottom:-7px'};${c[1] === 'w' ? 'left:-7px' : 'right:-7px'}`;
+    handlesEl.appendChild(h);
+  }
+}
+window.addEventListener('scroll', drawHandles, true);
+
+// Resize: dragging a corner changes the image width (percent of its container); the app writes it to the Markdown.
+handlesEl.addEventListener('pointerdown', (e) => {
+  const h = (e.target as HTMLElement).closest('.handle') as HTMLElement | null;
+  if (!h || !selected) return;
+  e.preventDefault(); h.setPointerCapture(e.pointerId);
+  const img = selected, start = img.getBoundingClientRect().width, x0 = e.clientX, west = h.dataset.corner![1] === 'w';
+  const base = (img.parentElement as HTMLElement).getBoundingClientRect().width;
+  let width = Number.parseFloat(img.style.width) || 100;
+  const move = (ev: PointerEvent) => {
+    const w = start + (west ? x0 - ev.clientX : ev.clientX - x0);
+    width = Math.max(5, Math.min(100, Math.round((w / base) * 100)));
+    img.style.width = `${width}%`; drawHandles();
+  };
+  const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); const s = selOf(img); if (s) post({ job: JOB, type: 'resize', sel: s, width }); };
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+});
+
+// Move: dragging the selected image drops it before/after the block under the pointer (or onto a place on a fixed page).
+let drag: { img: HTMLImageElement; x: number; y: number; moved: boolean; ghost?: HTMLElement } | null = null;
+out.addEventListener('pointerdown', (e) => {
+  const img = (e.target as Element).closest('img[data-path]') as HTMLImageElement | null;
+  if (!img || e.button !== 0) return;
+  select(img); e.preventDefault(); window.focus();
+  drag = { img, x: e.clientX, y: e.clientY, moved: false };
+  const sel = selOf(img); const pos = posOf(img);
+  if (pos) post({ job: JOB, type: 'click', ...pos, image: { path: img.getAttribute('data-path'), index: sel?.index ?? 0 } });
+});
+window.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+  if (!drag.moved) {
+    drag.moved = true;
+    const g = document.createElement('div');
+    g.style.cssText = 'position:fixed;z-index:60;pointer-events:none;border:2px dashed #6399C5;background:#4682B455';
+    const r = drag.img.getBoundingClientRect(); g.style.width = Math.min(r.width, 200) + 'px'; g.style.height = Math.min(r.height, 150) + 'px';
+    document.body.appendChild(g); drag.ghost = g;
+  }
+  drag.ghost!.style.left = e.clientX + 6 + 'px'; drag.ghost!.style.top = e.clientY + 6 + 'px';
+});
+function target(x: number, y: number) {
+  handlesEl.style.display = 'none'; drag?.ghost && (drag.ghost.style.display = 'none');
+  const el = document.elementFromPoint(x, y);
+  handlesEl.style.display = ''; drag?.ghost && (drag.ghost.style.display = '');
+  if (!el) return null;
+  const page = el.closest('.pagedjs_page') as HTMLElement | null;
+  const content = page?.querySelector('.pagedjs_page_content') as HTMLElement | null;
+  let block = el.closest('[data-src]') as HTMLElement | null;
+  if (block && block === drag?.img) block = block.parentElement?.closest('[data-src]') as HTMLElement | null;
+  let pos = block ? posOf(block) : null;
+  let after = false;
+  if (block && pos) { const r = block.getBoundingClientRect(); after = y > r.top + r.height / 2; }
+  if (!pos && content) { // empty page area: use the nearest block on that page
+    const blocks = [...content.querySelectorAll<HTMLElement>('[data-src]')].filter((b) => b !== drag?.img);
+    const last = blocks.at(-1); if (last) { pos = posOf(last); after = true; }
+  }
+  let side: 'left' | 'right' | 'center' = 'center', fx = 50, fy = 50, pageNo = 0;
+  if (content) {
+    const c = content.getBoundingClientRect();
+    const rel = (x - c.left) / c.width; side = rel < 0.33 ? 'left' : rel > 0.67 ? 'right' : 'center';
+    fx = Math.max(0, Math.min(90, Math.round(rel * 100))); fy = Math.max(0, Math.min(90, Math.round(((y - c.top) / c.height) * 100)));
+    pageNo = [...out.querySelectorAll('.pagedjs_page')].indexOf(page!) + 1;
+  }
+  return { pos, after, side, x: fx, y: fy, page: pageNo };
+}
+window.addEventListener('pointerup', (e) => {
+  const d = drag; drag = null;
+  if (!d) return;
+  d.ghost?.remove();
+  if (!d.moved) return;
+  const t = target(e.clientX, e.clientY); const s = selOf(d.img);
+  if (t && s) post({ job: JOB, type: 'move', sel: s, to: t.pos, after: t.after, side: t.side, page: t.page, x: t.x, y: t.y, fixed: d.img.hasAttribute('data-fixed-page') });
+});
+window.addEventListener('keydown', (e) => {
+  if ((e.key === 'Delete' || e.key === 'Backspace') && selected) { const s = selOf(selected); if (s) { e.preventDefault(); post({ job: JOB, type: 'remove', sel: s }); } }
+  if (e.key === 'Escape') select(null);
+});
+
+// ---- clicks on text, drops -----------------------------------------------------------------------------------
 out.addEventListener('click', (e) => {
   const t = e.target as Element;
-  const img = t.closest('img[data-path]');
-  out.querySelectorAll('img.imprint-selected').forEach((i) => i.classList.remove('imprint-selected'));
-  if (img) img.classList.add('imprint-selected');
-  const pos = posOf(t); if (!pos) return;
-  let index = 0;
-  if (img) {
-    // which image on its source line (the Nth <img> inside the same block)
-    const block = img.closest('[data-src]')!; index = block === img ? 0 : [...block.querySelectorAll('img[data-path]')].indexOf(img);
-  }
-  post({ job: JOB, type: 'click', ...pos, image: img ? { path: img.getAttribute('data-path'), index } : null });
+  if (t.closest('img[data-path]')) return; // handled on pointerdown
+  select(null);
+  const pos = posOf(t); if (pos) post({ job: JOB, type: 'click', ...pos, image: null });
 });
+document.addEventListener('dragover', (e) => {
+  const t = e.dataTransfer; if (t && (t.types.includes('Files') || t.types.includes('text/x-imprint-artwork'))) e.preventDefault();
+});
+document.addEventListener('drop', async (e) => {
+  const t = e.dataTransfer; if (!t) return;
+  e.preventDefault();
+  const tg = target(e.clientX, e.clientY);
+  const art = t.getData('text/x-imprint-artwork');
+  const files: { name: string; bytes: ArrayBuffer }[] = [];
+  if (!art) for (const f of t.files) if (/^image\//.test(f.type) || /\.(png|jpe?g|gif|webp|svg)$/i.test(f.name)) files.push({ name: f.name, bytes: await f.arrayBuffer() });
+  if (!art && !files.length) return;
+  post({ job: JOB, type: 'drop', art: art || null, files, to: tg?.pos ?? null, after: tg?.after ?? true, side: tg?.side ?? 'center' });
+});
+window.addEventListener('resize', () => { fit(); drawHandles(); });
 window.addEventListener('message', async (e) => {
   const m = e.data; if (!m || typeof m.job !== 'number') return;
   JOB = m.job;
-  if (m.type === 'render') post({ job: JOB, type: 'done', ...(await render(m.body, m.css, m.anchor).catch((err) => ({ error: String(err) }))) });
-  else if (m.type === 'getAnchor') post({ job: JOB, type: 'anchor', pos: anchor() });
+  if (m.type === 'render') post({ job: JOB, type: 'done', ...(await render(m.body, m.css, m.anchor, m.selection).catch((err) => ({ error: String(err) }))) });
+  else if (m.type === 'getAnchor') post({ job: JOB, type: 'anchor', pos: anchor(), selection: selected ? selOf(selected) : null });
   else if (m.type === 'reveal') { const ok = reveal(m.pos, true); if (ok) flash(m.pos); post({ job: JOB, type: 'revealed', ok }); }
 });
 post({ type: 'ready' });

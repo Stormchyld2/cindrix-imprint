@@ -18,6 +18,14 @@
    if(!view)return;const n=Math.max(1,Math.min(line,view.state.doc.lines));const l=view.state.doc.line(n);
    view.dispatch({selection:{anchor:l.from},effects:EditorView.scrollIntoView(l.from,{y:'center'})});view.focus();
  }
+export function getText():string{return view?view.state.doc.toString():value;}
+ /** Applies new text as one minimal change: cursor, scroll and undo history are kept, and Undo reverses it. */
+ export function applyText(next:string){
+   if(!view)return;const cur=view.state.doc.toString();if(cur===next)return;
+   let s=0;const max=Math.min(cur.length,next.length);while(s<max&&cur[s]===next[s])s++;
+   let e=0;while(e<max-s&&cur[cur.length-1-e]===next[next.length-1-e])e++;
+   view.dispatch({changes:{from:s,to:cur.length-e,insert:next.slice(s,next.length-e)},userEvent:'input.imprint'});
+ }
  export function lineText(line:number):string|null{if(!view||line<1||line>view.state.doc.lines)return null;return view.state.doc.line(line).text;}
  export function replaceLine(line:number,text:string){
    if(!view||line<1||line>view.state.doc.lines)return;const l=view.state.doc.line(line);

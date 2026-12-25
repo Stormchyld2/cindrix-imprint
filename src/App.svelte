@@ -11,7 +11,8 @@
   import PdfViewer from './components/PdfViewer.svelte';
   import { renderDocument } from './lib/markdown-render';
   import { parseAttrs, updateImageInLine, locateImage, type ImageAttrs } from './lib/image-attrs';
-  import { PreviewScheduler, type ClickInfo } from './lib/preview-client';
+  import { insertImage, moveImage, removeImage, imageMarkdown } from './lib/image-edit';
+  import { PreviewScheduler, type ClickInfo, type PageAction, type Sel } from './lib/preview-client';
   import { tick } from 'svelte';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
@@ -319,7 +320,7 @@
   }
   $effect(() => {
     if (!previewHost || view !== 'workspace' || !preview || previewMode !== 'pages') return;
-    if (!scheduler) scheduler = new PreviewScheduler(previewHost, i => { pageInfo = i.error ? `Preview error: ${i.error}` : `${i.pages} page${i.pages === 1 ? '' : 's'} · rendered in ${i.renderMs} ms`; }, onPageClick);
+    if (!scheduler) scheduler = new PreviewScheduler(previewHost, i => { pageInfo = i.error ? `Preview error: ${i.error}` : `${i.pages} page${i.pages === 1 ? '' : 's'} · rendered in ${i.renderMs} ms`; }, onPageClick, onPageAction);
     void imageUrls; void session;
     scheduler.request(bookBody(), stylesheet);
   });
@@ -340,11 +341,56 @@
       imageSel = { doc: c.doc, line: c.line, index: c.image.index, path: c.image.path, attrs: parseAttrs(m?.[1] ?? '') };
     } else imageSel = null;
   }
+  function changeImageAt(sel: Sel, change:(a:ImageAttrs)=>ImageAttrs): boolean {
+    const found = imageLocation(sel); if (!found) { say('Could not find that image in the Markdown any more.', 'warn'); return false; }
+    found.ed.replaceLine(found.line, updateImageInLine(found.text, found.nth, change));
+    return true;
+  }
   function changeImage(change:(a:ImageAttrs)=>ImageAttrs) {
     if (!imageSel) return;
-    const found = imageLocation(imageSel); if (!found) { say('Could not find that image in the Markdown any more.', 'warn'); imageSel = null; return; }
-    found.ed.replaceLine(found.line, updateImageInLine(found.text, found.nth, change));
+    if (!changeImageAt(imageSel, change)) { imageSel = null; return; }
     imageSel = { ...imageSel, attrs: change(imageSel.attrs) };
+  }
+  /** Edits the Markdown of one document as a single undoable change; the pages are then re-derived from it. */
+  function editDoc(doc: number, fn: (text: string) => string | null): boolean {
+    const ed = editors[doc]; if (!ed) return false;
+    const before = ed.getText(); const next = fn(before);
+    if (next === null) { say('Could not find that image in the Markdown any more.', 'warn'); return false; }
+    ed.applyText(next); return true;
+  }
+  function removeSelected() {
+    if (!imageSel) return;
+    if (editDoc(imageSel.doc, t => removeImage(t, imageSel!.line, imageSel!.index))) say('Image removed from the Markdown. The file in artwork/ is kept. Undo (Ctrl+Z) in the editor brings it back.', 'ok');
+    imageSel = null;
+  }
+  async function onPageAction(a: PageAction) {
+    if (a.type === 'remove') { imageSel = { ...a.sel, path: imageSel?.path ?? '', attrs: {} }; removeSelected(); return; }
+    if (a.type === 'resize') {
+      if (changeImageAt(a.sel, at => ({ ...at, width: a.width })) && imageSel) imageSel = { ...imageSel, attrs: { ...imageSel.attrs, width: a.width } };
+      return;
+    }
+    if (a.type === 'move') {
+      if (a.fixed) { changeImageAt(a.sel, at => ({ ...at, page: a.page || at.page, x: a.x, y: a.y })); return; }
+      if (!a.to) return;
+      const to = a.to;
+      imageSel = null;
+      editDoc(a.sel.doc, t => a.to!.doc === a.sel.doc ? moveImage(t, a.sel.line, a.sel.index, to.line, a.after, at => a.side === 'center' ? at : { ...at, align: a.side }) : t);
+      if (to.doc !== a.sel.doc) say('Moving an image to another chapter is not supported yet. Cut it and drop it from the Artwork list instead.', 'warn');
+      return;
+    }
+    if (a.type === 'drop') {
+      const paths = a.art ? [a.art] : await importImages(a.files.map(f => new File([f.bytes], f.name)));
+      if (!paths.length) return;
+      const doc = a.to?.doc ?? selected; const line = a.to?.line ?? 1;
+      const attrs: ImageAttrs = a.side === 'center' ? { width: 60, align: 'center' } : { width: 40, align: a.side };
+      editDoc(doc, t => {
+        let text = t, at = line, after = a.after;
+        if (!a.to) { at = t.split('\n').length; after = false; }
+        for (const p of paths) { text = insertImage(text, at, after, imageMarkdown(p, attrs)); after = true; at = text.split('\n').findIndex(l => l.includes(`](${p})`)) + 1; }
+        return text;
+      });
+      say(`Placed ${paths.join(', ')} in the Markdown. Drag the handles to resize it.`, 'ok');
+    }
   }
   let cursorTimer: number | undefined;
   function cursorMoved(doc:number, line:number) {
@@ -574,10 +620,13 @@
               <label class="check"><input type="checkbox" checked={imageSel.attrs.wrap!==false} onchange={(e)=>changeImage(a=>({...a,wrap:e.currentTarget.checked}))}> Wrap text</label>
               <button class="icon-btn" title="Rotate 90°" aria-label="Rotate 90 degrees" onclick={()=>changeImage(a=>({...a,rotate:(((a.rotate??0)+90)%360) as 0}))}><RotateCw size={14}/></button>
             </span>
+            <label>Spacing <input type="number" min="0" max="80" value={imageSel.attrs.space ?? 8} onchange={(e)=>changeImage(a=>({...a,space:Math.max(0,Math.min(80,Number(e.currentTarget.value)||0))}))}> px</label>
+            <label>Anchor <select value={imageSel.attrs.page?'page':'text'} onchange={(e)=>changeImage(a=>e.currentTarget.value==='page'?{...a,page:a.page??1,x:a.x??10,y:a.y??10}:{...a,page:undefined,x:undefined,y:undefined})}><option value="text">With text</option><option value="page">Fixed page</option></select></label>
+            {#if imageSel.attrs.page}<label>Page <input type="number" min="1" max="999" value={imageSel.attrs.page} onchange={(e)=>changeImage(a=>({...a,page:Math.max(1,Number(e.currentTarget.value)||1)}))}></label>{/if}
             <span class="toolbar crop">Crop %
               {#each ['top','right','bottom','left'] as side, k}<label>{side[0].toUpperCase()}<input type="number" min="0" max="80" value={(imageSel.attrs.crop??[0,0,0,0])[k]} onchange={(e)=>changeImage(a=>{const c=[...(a.crop??[0,0,0,0])] as [number,number,number,number];c[k]=Math.max(0,Math.min(80,Number(e.currentTarget.value)||0));return {...a,crop:c};})}></label>{/each}
             </span>
-            <button onclick={()=>changeImage(()=>({}))}>Reset</button><button onclick={()=>imageSel=null}>Close</button>
+            <button onclick={()=>changeImage(()=>({}))}>Reset</button><button class="danger" onclick={removeSelected} title="Remove from the Markdown (the file stays in artwork/)">Remove</button><button onclick={()=>imageSel=null}>Close</button>
           </div>
         {/if}
         <div class="page-host" bind:this={previewHost}></div>

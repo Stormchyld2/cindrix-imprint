@@ -37,3 +37,37 @@ test("an image is located across the lines of its block", () => {
   expect(locateImage(lines, 2, 2)).toEqual({ line: 3, nth: 1 });
   expect(locateImage(lines, 2, 3)).toBeNull();
 });
+
+import { insertImage, cutImage, removeImage, moveImage, diffRange, imageMarkdown } from "../src/lib/image-edit";
+const doc = "# T\n\nOne.\n\nTwo\nlines.\n\nThree.\n";
+test("insert then remove restores the exact text", () => {
+  const md = imageMarkdown("artwork/a.png", { width: 50 });
+  const withImg = insertImage(doc, 5, false, md);
+  expect(withImg).toBe("# T\n\nOne.\n\n![a](artwork/a.png){width=50}\n\nTwo\nlines.\n\nThree.\n");
+  expect(removeImage(withImg, 5, 0)).toBe(doc);
+  expect(insertImage(doc, 5, true, md)).toContain("lines.\n\n![a]");
+});
+test("moving an image keeps it and everything else", () => {
+  const withImg = insertImage(doc, 3, false, "![a](artwork/a.png)");
+  const moved = moveImage(withImg, 3, 0, 10, false, (a) => ({ ...a, align: "right" }))!;
+  expect(moved.replace(/!\[a\]\(artwork\/a.png\)\{align=right\}\n\n/, "")).toBe(doc);
+  expect(moved.indexOf("![a]")).toBeGreaterThan(moved.indexOf("Two"));
+  expect(cutImage("no image", 1, 0)).toBeNull();
+});
+test("fixed-page anchor, spacing and manual page breaks", () => {
+  const html = renderDocument("A\n\n\\pagebreak\n\nB ![m](artwork/m.png){width=50 page=5 x=20 y=30 space=12}\n");
+  expect(html).toContain("break-after:page");
+  expect(html).toContain('data-fixed-page="5"');
+  expect(html).toContain("position:absolute");
+  expect(html).toContain("left:20%");
+  expect(renderDocument("![m](a.png){align=left space=12}")).toContain("margin:0 12px 12px 0");
+});
+test("diffRange makes one minimal change", () => {
+  const r = diffRange("abcdef", "abXYef");
+  expect(r).toEqual({ from: 2, to: 4, insert: "XY" });
+});
+
+test("a floated image is placed at the start of the next paragraph and keeps its own source line", () => {
+  const html = renderDocument("Intro.\n\n![m](a.png){width=30 align=left}\n\nNext paragraph.\n");
+  expect(html).toMatch(/<p data-src="5"><img data-src="3"[^>]*float:left[^>]*>Next paragraph/);
+});
