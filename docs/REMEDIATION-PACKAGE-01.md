@@ -11,7 +11,7 @@ commit are in the final report and the workflow artifact `native-preview-diagnos
 ## Work packages (commits on PR 1)
 RP01-A ribbon, table, block and picture format; RP01-B pdfjs-dist 6.2.108; RP01-C `\column` behaviour;
 RP01-D artwork storage (Rust) and Artwork Library view; RP01-E library e2e and the render-time state fix;
-RP01-F performance script and this matrix.
+RP01-F matrix; RP01-G long-manuscript performance (page containment, chapter-scoped working preview, cached page counts).
 
 ## Matrix
 | Requirement | Status | Evidence |
@@ -41,14 +41,10 @@ into the publication (reusing an identical copy), so deleting or losing the shar
 publication. Categories live in `artwork/library.json` (publication) or `<shared>/library.json`. Deletion
 moves the file to `.imprint-trash/`; nothing is purged automatically.
 
-## Performance on long manuscripts (Chromium, mocked, `scripts/perf-long.cjs`)
-Two columns, 60-word paragraphs: 15 pages in 1.2 s, 57 pages in 13.5 s, 113 pages in 57 s. Cost grows faster
-than linearly. Trying `contain` on pages and removing the column patch changed nothing, so the cost is
-Paged.js layout itself. The longest main-thread stall while rendering 57 pages was about 0.7 s, so the
-interface stays responsive (rendering is chunked). Drag feedback uses a lightweight ghost with one re-render
-on drop. Hundreds of pages are NOT acceptable today: a re-render of a 113-page manuscript takes close to a
-minute. This is an open limitation; options (render only the visible chapter, incremental repagination) are
-architectural and are listed in the parking lot for owner decision. Not measured on WebView2.
+## Performance on long manuscripts
+Superseded by the performance remediation (owner-approved chapter-scoped rendering): see
+`docs/PERFORMANCE-LONG-MANUSCRIPTS.md` for the cause, the strategy, the cache and invalidation rules, measurements and
+limits. The 57 s for 113 pages recorded earlier came from browser layout of the growing page list; it is fixed.
 
 ## Limitations
 - `\pagebreak` and `\column` need blank lines around them.

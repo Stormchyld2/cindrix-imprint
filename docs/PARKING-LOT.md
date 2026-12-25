@@ -38,6 +38,7 @@ Worthwhile Homebrewery capabilities that were not authorized, for owner review:
 - **Panel-width restore for narrow windows**, **Windows-native keyboard shortcuts help**.
 
 ## Raised during Remediation Package 01
-- **Long-manuscript rendering:** render time grows faster than linearly (113 pages about 57 s). Rendering one chapter at a time or incremental repagination would fix it; both are architectural.
+- **Single very long chapter:** one flat chapter of 170+ pages still renders slowly inside Paged.js (19 s at 176 pages). Splitting it into documents avoids it.
+- **Keep rendered chapters alive** (instant switching between chapters) and **chapter insertion/reorder tests through the UI**.
 - **Unlocked picture aspect ratio** (needs natural image size at edit time).
 - **Native harness seed for the Artwork Library** (validation-only Rust command).
