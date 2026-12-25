@@ -3,7 +3,6 @@ import './frame.css';
 
 // Runs inside the preview iframe. The pages are derived from the Markdown; this file only reports what the user did
 // (click, resize, move, drop, delete) to the app, which edits the Markdown. It never edits the pages as a document.
-const wrap = document.getElementById('wrap')!;
 const out = document.getElementById('out')!;
 type Pos = { doc: number; line: number };
 type Sel = Pos & { index: number };
