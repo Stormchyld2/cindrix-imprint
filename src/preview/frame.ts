@@ -234,6 +234,18 @@ window.addEventListener('message', async (e) => {
   JOB = m.job;
   if (m.type === 'zoom') { zoomMode = m.zoom; fit(); drawHandles(); }
   else if (m.type === 'render') post({ job: JOB, type: 'done', ...(await render(m.body, m.css, m.anchor, m.selection).catch((err) => ({ error: String(err) }))) });
+  else if (m.type === 'measure') {
+    // Lays out each unit alone, only to count its pages; nothing is kept on screen.
+    const pages: number[] = [];
+    for (let i = 0; i < m.units.length; i++) {
+      const r = await render(m.units[i].body, m.css, null, null).catch((err) => ({ error: String(err) })) as { pages?: number; error?: string };
+      if (r.error) { post({ job: JOB, type: 'measured', error: r.error, pages }); return; }
+      pages.push(r.pages ?? 0); post({ job: JOB, type: 'unit', index: i, key: m.units[i].key, pages: r.pages });
+      document.querySelectorAll('style[data-pagedjs-inserted-styles]').forEach((el) => el.remove());
+    }
+    out.innerHTML = '';
+    post({ job: JOB, type: 'measured', pages });
+  }
   else if (m.type === 'getAnchor') post({ job: JOB, type: 'anchor', pos: anchor(), selection: selected ? selOf(selected) : null });
   else if (m.type === 'reveal') { const ok = reveal(m.pos, true); if (ok) flash(m.pos); post({ job: JOB, type: 'revealed', ok }); }
 });

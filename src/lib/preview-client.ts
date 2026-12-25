@@ -36,6 +36,7 @@ class FrameJob {
     const d = e.data;
     if (e.source !== this.el.contentWindow || !d || this.destroyed) return;
     if (d.type !== 'ready' && d.job !== this.id) return;
+    if (d.type === 'unit') { this.waiting.get('unit')?.(d); return; }
     if (d.type === 'click') { this.onClick(d); return; }
     if (d.type === 'scrolled') { this.onScroll(d.pos); return; }
     if (['resize', 'move', 'remove', 'drop', 'edit'].includes(d.type)) { this.onAction(d); return; }
@@ -46,7 +47,7 @@ class FrameJob {
       const signal = this.abort.signal;
       const finish = () => { clearTimeout(timer); signal.removeEventListener('abort', cancel); this.waiting.delete(reply); };
       const cancel = () => { finish(); reject(new Error('Preview frame cancelled')); };
-      const timer = window.setTimeout(() => { finish(); reject(new Error('Preview frame timed out: ' + type)); }, type === 'render' ? 60000 : 3000);
+      const timer = window.setTimeout(() => { finish(); reject(new Error('Preview frame timed out: ' + type)); }, type === 'render' ? 60000 : type === 'measure' ? 1800000 : 3000);
       if (signal.aborted) { cancel(); return; }
       signal.addEventListener('abort', cancel, { once: true });
       void this.ready.then(() => {
@@ -57,6 +58,11 @@ class FrameJob {
     });
   }
   render(body: string, css: string, anchor: Pos | null, selection: Sel | null) { return this.call<RenderInfo>('render', { body, css, anchor, selection }, 'done'); }
+  onUnit: (index: number, key: string, pages: number) => void = () => {};
+  measure(units: { key: string; body: string }[], css: string) {
+    this.waiting.set('unit', (m) => this.onUnit(m.index, m.key, m.pages));
+    return this.call<{ pages: number[]; error?: string }>('measure', { units, css }, 'measured');
+  }
   getAnchor() { return this.call<{ pos: Pos | null; selection: Sel | null }>('getAnchor', {}, 'anchor'); }
   async reveal(pos: Pos) { return (await this.call<{ ok: boolean }>('reveal', { pos }, 'revealed')).ok; }
   setZoom(zoom: ZoomMode) { this.el.contentWindow?.postMessage({ type: 'zoom', job: this.id, zoom }, '*'); }
@@ -107,9 +113,19 @@ export class PreviewScheduler {
     const old = this.front; this.front = job; old?.destroy();
     this.onStatus('Rendered'); this.onUpdate(info);
   }
+  private measuring: FrameJob | null = null;
+  /** Counts the pages of each unit in a hidden frame, one at a time, reporting each as it finishes. A newer call cancels the one running. */
+  async measure(units: { key: string; body: string }[], css: string, onUnit: (key: string, pages: number) => void): Promise<boolean> {
+    this.measuring?.destroy(); this.measuring = null;
+    if (this.disposed || !units.length || !this.host.isConnected) return false;
+    const job = new FrameJob(this.host, () => {}, () => {}, this.url, () => {});
+    this.measuring = job; job.onUnit = (_i, key, pages) => onUnit(key, pages);
+    try { const r = await job.measure(units, css); return !r.error && !job.destroyed; } catch { return false; }
+    finally { if (this.measuring === job) this.measuring = null; job.destroy(); }
+  }
   /** Drops the pages on screen (another book is opening) so old content never shows under new text. */
   reset() { clearTimeout(this.timer); this.inflight?.job.destroy(); this.inflight = null; this.front?.destroy(); this.front = null; this.latest = null; }
   setZoom(zoom: ZoomMode) { this.zoom = zoom; this.front?.setZoom(zoom); }
   reveal(pos: Pos) { return this.front?.reveal(pos).catch(() => false) ?? Promise.resolve(false); }
-  destroy() { this.disposed = true; clearTimeout(this.timer); this.inflight?.job.destroy(); this.front?.destroy(); this.inflight = null; this.front = null; }
+  destroy() { this.disposed = true; this.measuring?.destroy(); this.measuring = null; clearTimeout(this.timer); this.inflight?.job.destroy(); this.front?.destroy(); this.inflight = null; this.front = null; }
 }

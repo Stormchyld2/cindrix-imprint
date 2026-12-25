@@ -80,3 +80,21 @@ export function geometryCss(layout: Layout): string {
 export function buildPreviewCss(layout: Layout, sections: SectionLayout[], stylesheet: string, defaults = ''): string {
   return `${engineCss(layout, sections)}\n${defaults}${hoistBodyColumns(stylesheet)}${geometryCss(layout)}`;
 }
+
+/** Documents that start on a new page begin a unit; a document that continues the previous one belongs to that unit. Units paginate independently of each other (a unit always starts on a fresh page), so a unit can be laid out alone and its page count added to the others. */
+export function chapterUnits(layout: Layout, sections: SectionLayout[]): number[][] {
+  const units: number[][] = [];
+  sections.forEach((s, i) => { if (i === 0 || effectiveStart(layout, s) === 'page') units.push([i]); else units[units.length - 1].push(i); });
+  return units;
+}
+/** Page rules whose result depends on the page's position in the whole book. A unit laid out alone would style them wrongly, so the whole book is rendered instead. */
+export function scopeBlocker(css: string): string | null {
+  const m = /@page\s*[\w-]*\s*:(first|left|right|blank|nth\([^)]*\))/i.exec(css);
+  return m ? `the stylesheet uses @page :${m[1]}` : null;
+}
+/** Small, stable key for cache lookups (not a security hash). */
+export function cacheKey(text: string): string {
+  let h1 = 5381, h2 = 52711;
+  for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); h1 = (h1 * 33) ^ c; h2 = (h2 * 31 + c) | 0; }
+  return `${text.length}:${(h1 >>> 0).toString(36)}${(h2 >>> 0).toString(36)}`;
+}

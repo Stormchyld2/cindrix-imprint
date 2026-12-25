@@ -14,3 +14,5 @@ html::-webkit-scrollbar-thumb:horizontal{background:#65717c;border-radius:5px}
 #wrap{overflow:visible!important;width:100%;height:auto!important}
 #out{box-sizing:border-box;min-height:100vh;padding:0 12px;display:block!important;column-count:1!important}
 .pagedjs_pages{box-sizing:border-box;align-items:center!important;flex-wrap:nowrap!important}
+.pagedjs_pages{display:block!important}
+.pagedjs_page{contain:strict;margin:14px auto!important}
