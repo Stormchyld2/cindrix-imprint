@@ -43,6 +43,7 @@ pub fn run() {
             books::external_changes,
             books::create_book,
             books::manage_section,
+            books::rename_section,
             books::validate_book,
             books::open_library,
             books::load_library,

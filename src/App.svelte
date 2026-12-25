@@ -69,7 +69,7 @@
   function docName(index:number){return index===-1?'book.css':(book.sections[index].title||book.sections[index].path.split('/').at(-1)!);}
 
   let tab = $state<'Markdown' | 'CSS'>('Markdown');
-  let view = $state<'dashboard'|'workspace'|'publish'>('dashboard');
+  let view = $state<'dashboard'|'workspace'|'publish'|'library'>('dashboard');
   let sidebar = $state(true);
   let preview = $state(true);
   let engineReady = $state(false);
@@ -85,7 +85,7 @@
   let newAuthor = $state('');
   let newTemplate = $state('starter');
   let pageSize = $state('letter');
-  let dialog = $state<null|{mode:'chapter'|'section'|'rename';title:string;kind:string;index:number}>(null);
+  let dialog = $state<null|{mode:'chapter'|'section'|'rename';title:string;kind:string;index:number;renameFile:boolean}>(null);
   let closeAsk = $state(false);
   let dragFrom = $state<number|null>(null);
   let dragOver = $state<number|null>(null);
@@ -213,7 +213,7 @@
     try { const result = await invoke<Library|null>('load_library'); libraryNote = ''; if (result) library = result; }
     catch (error) { libraryNote = String(error); }
   }
-  function openLibrary() { view = 'dashboard'; void loadRemembered(); }
+  function openLibrary() { view = 'library'; void loadRemembered(); }
   async function changeLibraryLocation() {
     if (busy) return;
     busy = true;
@@ -247,33 +247,38 @@
   }
 
   // ---- chapters and sections ----------------------------------------------------------------------------------
-  async function manage(action: string, index: number, extra: {to?:number;title?:string;kind?:string} = {}) {
+  async function manage(action: string, index: number, extra: {to?:number;title?:string;kind?:string;renameFile?:boolean} = {}) {
     if (!root || busy || saving) return;
     if (action === 'remove' && !confirm(`Remove "${docName(index)}" from the publication? The source file is kept on disk.`)) return;
     if (dirty) {
       say('Saving your changes before changing the structure…');
       if (!(await saveAll())) { say('Structure not changed: some documents could not be saved (see the message above, or reload the conflicting file).', 'error'); return; }
     }
-    const keepPath = tab === 'Markdown' ? book.sections[selected]?.path : undefined;
+    const keepPath = tab === 'Markdown' ? (action === 'rename' && index === selected ? undefined : book.sections[selected]?.path) : undefined;
     busy = true;
     try {
-      const result = await invoke<Loaded>('manage_section', { root, expected: manifest, action, index, title: extra.title ?? '', kind: extra.kind ?? 'chapter', to: extra.to ?? null });
+      let result: Loaded, note = '', renamedPath = '';
+      if (action === 'rename' && extra.renameFile) {
+        const r = await invoke<{loaded:Loaded;new_path:string;warnings:string[]}>('rename_section', { root, expected: manifest, index, title: extra.title ?? '' });
+        result = r.loaded; renamedPath = r.new_path; note = r.warnings.join(' ');
+      } else result = await invoke<Loaded>('manage_section', { root, expected: manifest, action, index, title: extra.title ?? '', kind: extra.kind ?? 'chapter', to: extra.to ?? null });
       adopt(result);
       let next = keepPath ? result.book.sections.findIndex(s => s.path === keepPath) : -1;
       if (action === 'add') next = result.book.sections.length - 1;
+      if (renamedPath || (action === 'rename' && index === selected)) next = index;
       if (next < 0) next = Math.max(0, Math.min(result.book.sections.length - 1, index));
       selectDocument(next);
-      say(action === 'remove' ? 'Removed from the publication. The source file is still on disk.' : 'Publication structure updated and saved in book.json.', 'ok');
+      say((action === 'remove' ? 'Removed from the publication. The source file is still on disk.' : renamedPath ? `Renamed. The file is now ${renamedPath}.` : 'Publication structure updated and saved in book.json.') + (note ? ' ' + note : ''), 'ok');
     } catch (error) { say(String(error), 'error'); } finally { busy = false; }
   }
   function openDialog(mode:'chapter'|'section'|'rename', index=selected) {
     if (!root) { say('Create or open a book to manage chapters. The bundled sample is read-only.', 'warn'); return; }
-    dialog = { mode, title: mode === 'rename' ? docName(index) : '', kind: mode === 'chapter' ? 'chapter' : 'front-matter', index };
+    dialog = { mode, title: mode === 'rename' ? docName(index) : '', kind: mode === 'chapter' ? 'chapter' : 'front-matter', index, renameFile: true };
   }
   async function submitDialog() {
     if (!dialog || !dialog.title.trim()) return;
     const d = dialog; dialog = null;
-    if (d.mode === 'rename') await manage('rename', d.index, { title: d.title });
+    if (d.mode === 'rename') await manage('rename', d.index, { title: d.title, renameFile: d.renameFile });
     else await manage('add', 0, { title: d.title, kind: d.kind });
   }
   function onDragStart(event: DragEvent, i: number) { dragFrom = i; event.dataTransfer?.setData('text/plain', String(i)); if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'; }
@@ -296,6 +301,7 @@
   let previewHost = $state<HTMLDivElement>();
   let scheduler: PreviewScheduler | undefined;
   let pageInfo = $state('');
+  let pageError = $state('');
   let imageUrls = $state<Record<string,string>>({});
   let artwork = $state<string[]>([]);
   let editors = $state<Record<number, SourceEditor | undefined>>({});
@@ -321,11 +327,18 @@
   }
   $effect(() => {
     if (!previewHost || view !== 'workspace' || !preview || previewMode !== 'pages') return;
-    if (!scheduler) scheduler = new PreviewScheduler(previewHost, i => { pageInfo = i.error ? `Preview error: ${i.error}` : `${i.pages} page${i.pages === 1 ? '' : 's'} · rendered in ${i.renderMs} ms`; }, onPageClick, onPageAction);
+    if (!scheduler) scheduler = new PreviewScheduler(previewHost, i => { pageError = i.error ?? ''; if (!i.error) pageInfo = `${i.pages} page${i.pages === 1 ? '' : 's'} · rendered in ${i.renderMs} ms`; }, onPageClick, onPageAction);
     void imageUrls; void session;
     scheduler.request(bookBody(), (/\.callout|\.sidebar/.test(stylesheet) ? '' : BLOCK_CSS) + stylesheet);
   });
   $effect(() => () => { scheduler?.destroy(); scheduler = undefined; });
+  /** Manual refresh: shows the pages tab and renders now (no debounce), whatever the stylesheet holds. */
+  function refreshPreview() {
+    if (!preview) preview = true;
+    previewMode = 'pages';
+    pageInfo = 'Rendering…';
+    void tick().then(() => scheduler?.request(bookBody(), (/\.callout|\.sidebar/.test(stylesheet) ? '' : BLOCK_CSS) + stylesheet, 0));
+  }
   let imageSel = $state<null|{doc:number;line:number;index:number;path:string;attrs:ImageAttrs}>(null);
   function imageLocation(sel:{doc:number;line:number;index:number}) {
     const ed = editors[sel.doc]; if (!ed) return null;
@@ -482,6 +495,7 @@
   <div class="brand"><strong class="brand-word">Cindrix Imprint</strong></div>
   <nav class="main-nav" aria-label="Main navigation">
     <button class:active={view==='dashboard'} onclick={()=>view='dashboard'}><LayoutDashboard size={17}/> Dashboard</button>
+    <button class:active={view==='library'} onclick={openLibrary}><LibraryBig size={17}/> Library</button>
     <button class:active={view==='workspace'} onclick={()=>view='workspace'}><BookOpen size={17}/> Workspace</button>
     <button class:active={view==='publish'} onclick={()=>view='publish'}><Layers size={17}/> Publishing</button>
   </nav>
@@ -507,7 +521,19 @@
     </form>
   </section>
 {/if}
-{#if view==='dashboard'}
+{#snippet librarySection()}
+      <div class="dashboard-heading"><h2>Publication library</h2><div class="toolbar"><button disabled={busy} onclick={changeLibraryLocation} title="Choose the folder that holds your books" aria-label="Select or change library location"><FolderOpen size={15}/> {library ? 'Change Library Location' : 'Select Library Location'}</button><button disabled={busy} onclick={refreshLibrary} title="Scan the library folder again" aria-label="Refresh library"><RefreshCw size={15}/> Refresh Library</button></div></div>
+      {#if libraryNote}<p class="banner error" role="alert">{libraryNote}</p>{/if}
+      {#if library}
+        <p class="muted">{library.root}</p>
+        <div class="book-grid">{#each library.books as entry (entry.root)}<button disabled={busy} onclick={()=>switchBook(entry.root)}><div class="book-cover"><BookOpen size={30}/><span>CINDRIX IMPRINT</span></div><strong>{entry.title}</strong><span>Book package <ChevronRight size={14}/></span></button>{/each}</div>
+        {#if !library.books.length}<p class="muted">No valid book packages were found in this folder.</p>{/if}
+        {#each library.warnings as warning}<p class="banner warn"><TriangleAlert size={14}/> {warning}</p>{/each}
+      {:else}<div class="empty-library"><LibraryBig size={30}/><p>No library location is set. Select a folder that holds your books.</p><button onclick={changeLibraryLocation}>Select Library Location</button><button onclick={()=>view='workspace'}>Explore sample workspace</button></div>{/if}
+{/snippet}
+{#if view==='library'}
+  <main class="dashboard"><div class="dashboard-inner"><div class="eyebrow">YOUR BOOKS</div><h1>Library</h1>{@render librarySection()}</div></main>
+{:else if view==='dashboard'}
   <main class="dashboard">
     <div class="dashboard-inner">
       <div class="eyebrow">PUBLICATION STUDIO</div>
@@ -519,14 +545,7 @@
         <button disabled={busy} onclick={openBook}><FolderOpen size={26}/><strong>Open book</strong><span>Continue an existing book package</span></button>
         <button disabled={busy} onclick={openLibrary}><BookOpen size={26}/><strong>Open Library</strong><span>Show the books in your library</span></button>
       </div>
-      <div class="dashboard-heading"><h2>Publication library</h2><div class="toolbar"><button disabled={busy} onclick={changeLibraryLocation} title="Choose the folder that holds your books" aria-label="Select or change library location"><FolderOpen size={15}/> {library ? 'Change Library Location' : 'Select Library Location'}</button><button disabled={busy} onclick={refreshLibrary} title="Scan the library folder again" aria-label="Refresh library"><RefreshCw size={15}/> Refresh Library</button></div></div>
-      {#if libraryNote}<p class="banner error" role="alert">{libraryNote}</p>{/if}
-      {#if library}
-        <p class="muted">{library.root}</p>
-        <div class="book-grid">{#each library.books as entry (entry.root)}<button disabled={busy} onclick={()=>switchBook(entry.root)}><div class="book-cover"><BookOpen size={30}/><span>CINDRIX IMPRINT</span></div><strong>{entry.title}</strong><span>Book package <ChevronRight size={14}/></span></button>{/each}</div>
-        {#if !library.books.length}<p class="muted">No valid book packages were found in this folder.</p>{/if}
-        {#each library.warnings as warning}<p class="banner warn"><TriangleAlert size={14}/> {warning}</p>{/each}
-      {:else}<div class="empty-library"><LibraryBig size={30}/><p>No library location is set. Select a folder that holds your books.</p><button onclick={changeLibraryLocation}>Select Library Location</button><button onclick={()=>view='workspace'}>Explore sample workspace</button></div>{/if}
+      {@render librarySection()}
     </div>
   </main>
 {:else if view==='publish'}
@@ -538,7 +557,7 @@
   </div></div></main>
 {/if}
 <div class="workspace-shell" hidden={view!=='workspace'}>
-<div class="workspace-toolbar"><div class="toolbar"><button aria-label="Toggle library" aria-pressed={sidebar} onclick={()=>sidebar=!sidebar}><PanelLeft size={17}/></button><strong>{book.title}</strong><span class="muted">/ Manuscript</span></div><div class="toolbar"><button disabled={saving} title={root?'Save current document (Ctrl+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save current document" onclick={saveCurrent}><Save size={16}/> Save</button><button disabled={saving} title={root?'Save all modified documents (Ctrl+Shift+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save all modified documents" onclick={saveAll}><SaveAll size={16}/> Save All{dirtyDocs.length?` (${dirtyDocs.length})`:''}</button><button onclick={downloadDraft}><FileDown size={16}/> Draft</button><button disabled={busy||!engineReady} title={engineReady?'Render preview':'Preview is unavailable in this development build'} onclick={()=>render(false)}><RefreshCw size={16}/> Render</button><button class="primary" disabled={busy||!engineReady} title={engineReady?'Export PDF':'PDF export is unavailable in this development build'} onclick={()=>render(true)}>Export PDF</button><button aria-label="Toggle preview" aria-pressed={preview} onclick={()=>preview=!preview}><PanelRight size={17}/></button></div></div>
+<div class="workspace-toolbar"><div class="toolbar"><button aria-label="Toggle library" aria-pressed={sidebar} onclick={()=>sidebar=!sidebar}><PanelLeft size={17}/></button><strong>{book.title}</strong><span class="muted">/ Manuscript</span></div><div class="toolbar"><button disabled={saving} title={root?'Save current document (Ctrl+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save current document" onclick={saveCurrent}><Save size={16}/> Save</button><button disabled={saving} title={root?'Save all modified documents (Ctrl+Shift+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save all modified documents" onclick={saveAll}><SaveAll size={16}/> Save All{dirtyDocs.length?` (${dirtyDocs.length})`:''}</button><button onclick={downloadDraft}><FileDown size={16}/> Draft</button><button title="Refresh the page preview now (it also updates by itself while you type)" aria-label="Refresh page preview" onclick={refreshPreview}><RefreshCw size={16}/> Render</button><button class="primary" disabled={busy||!engineReady} title={engineReady?'Export PDF':'PDF export is unavailable in this development build'} onclick={()=>render(true)}>Export PDF</button><button aria-label="Toggle preview" aria-pressed={preview} onclick={()=>preview=!preview}><PanelRight size={17}/></button></div></div>
 <div class="workspace">
   {#if sidebar}
     <aside class="library">
@@ -646,6 +665,7 @@
         {#if blockEdit}
           <div class="block-edit" role="group" aria-label="Edit paragraph"><textarea rows="4" value={blockEdit.text} oninput={(e)=>blockEdited(e.currentTarget.value)} onkeydown={(e)=>{if(e.key==='Escape')blockEdit=null;}}></textarea><button onclick={()=>blockEdit=null}>Done</button></div>
         {/if}
+        {#if pageError}<div class="banner error" role="alert"><TriangleAlert size={14}/> <span>The page preview could not be rendered: {pageError}</span> <button onclick={refreshPreview}>Try again</button></div>{/if}
         <div class="page-host" bind:this={previewHost}></div>
         <div class="page-info" role="status">{pageInfo || 'Pages update as you type. PDF export is not available in this development build.'}</div>
       {:else if pdfData}
@@ -665,7 +685,8 @@
       <h3>{dialog.mode==='rename'?'Rename display title':dialog.mode==='chapter'?'Add chapter':'Add section'}</h3>
       {#if dialog.mode==='section'}<label>Section type<select bind:value={dialog.kind}><option value="front-matter">Front matter</option><option value="appendix">Appendix</option><option value="back-matter">Back matter</option></select></label>{/if}
       <label>Title<input maxlength="160" bind:value={dialog.title}></label>
-      <p class="muted">Unsaved changes are saved first. {dialog.mode==='rename'?'Only the displayed title changes, not the file name.':''}</p>
+      {#if dialog.mode==='rename'}<label class="check"><input type="checkbox" bind:checked={dialog.renameFile}> Also rename the Markdown file ({book.sections[dialog.index].path.split('/').at(-1)}) to match</label>{/if}
+      <p class="muted">Unsaved changes are saved first. {dialog.mode==='rename'?(dialog.renameFile?'The file is renamed safely: no existing file is overwritten and links in other chapters are updated.':'Only the displayed title changes, not the file name.'):''}</p>
       <div class="toolbar"><button type="button" onclick={()=>dialog=null}>Cancel</button><button class="primary" type="submit" disabled={!dialog.title.trim()}>{dialog.mode==='rename'?'Rename':'Add'}</button></div>
     </form>
   </div>

@@ -56,3 +56,11 @@ button.danger,.icon-btn.danger:hover{border-color:var(--danger);color:var(--dang
 .snippet-menu{position:relative}.menu-label{font-size:12px}
 .snippet-list{position:absolute;top:100%;left:0;z-index:30;min-width:260px;max-height:60vh;overflow:auto;background:var(--bg-panel);border:1px solid var(--border);border-radius:6px;padding:4px;display:grid}
 .snippet-list button{display:grid;justify-items:start;text-align:left;border:0;background:transparent;padding:6px 8px;gap:0}.snippet-list small{color:var(--text-2)}
+/* chapter rows: label on the first line, always-visible actions on the second, nothing clipped at the panel edge */
+.library{overflow-x:hidden}
+.nav-row{display:grid;grid-template-columns:16px minmax(0,1fr);align-items:center;row-gap:0}
+.nav-row .tree{grid-column:2;min-width:0;max-width:100%}
+.nav-row .grip{grid-column:1;grid-row:1}
+.nav-row .row-actions{grid-column:2;display:flex;gap:2px;opacity:1;padding:0 0 2px 6px;flex-wrap:wrap}
+.nav-row .row-actions .icon-btn{border:1px solid var(--border);padding:2px;min-width:26px;min-height:24px}
+.nav-row .row-actions .icon-btn.danger{color:var(--danger)}

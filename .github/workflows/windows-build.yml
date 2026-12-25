@@ -69,7 +69,9 @@ jobs:
           Copy-Item docs/inherited/blackbox-publisher-a931f3e/docs/THIRD-PARTY-LICENSES.md "$dir/licenses/INHERITED-THIRD-PARTY-LICENSES.md"
           Copy-Item docs/third-party/* "$dir/licenses/"
           @("Cindrix Imprint portable build", "DEVELOPMENT BUILD: live preview and PDF export are unavailable. Extract the downloaded artifact once, then run cindrix-imprint.exe.", "Commit: $env:GITHUB_SHA", "Built: $((Get-Date).ToUniversalTime().ToString('o'))", "Package option: $env:PACKAGE") | Set-Content "$dir/BUILD-INFO.txt"
-      - name: Launch check (copy the folder elsewhere and start it)
+      - name: Launch check and native preview check (real app, real WebView2)
+        id: native
+        continue-on-error: true
         if: env.PACKAGE != 'installer'
         shell: pwsh
         run: |
@@ -79,12 +81,21 @@ jobs:
           Get-ChildItem $target -Recurse -File | ForEach-Object { Write-Host $_.FullName.Substring($target.Length) }
           foreach ($need in 'cindrix-imprint.exe','README.md','BUILD-INFO.txt','licenses') { if (-not (Test-Path (Join-Path $target $need))) { throw "Missing $need" } }
           Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class W{[DllImport("user32.dll")]public static extern bool IsZoomed(IntPtr h);}'
+          npm install --no-save --no-package-lock playwright-core@1.49.1
+          # Let a script attach to the app's WebView2 over its remote-debugging port.
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
           $p = Start-Process -FilePath (Join-Path $target 'cindrix-imprint.exe') -PassThru
-          Start-Sleep -Seconds 15
+          Start-Sleep -Seconds 8
           if ($p.HasExited) { throw "Application exited early with code $($p.ExitCode)" }
           $p.Refresh()
-          Write-Host "Still running after 15 s. Window title: $($p.MainWindowTitle). Maximized (IsZoomed): $([W]::IsZoomed($p.MainWindowHandle))"
+          Write-Host "Running. Window title: $($p.MainWindowTitle). Maximized (IsZoomed): $([W]::IsZoomed($p.MainWindowHandle))"
+          $report = Join-Path $env:RUNNER_TEMP 'native-check.txt'
+          node scripts/native-preview-check.cjs $report
+          $code = $LASTEXITCODE
+          Copy-Item $report out/CindrixImprint-portable/NATIVE-CHECK.txt -ErrorAction SilentlyContinue
+          Copy-Item ($report -replace '\.txt$','.png') out/CindrixImprint-portable/NATIVE-CHECK.png -ErrorAction SilentlyContinue
           Stop-Process -Id $p.Id -Force
+          if ($code -ne 0) { throw "Native preview check failed (exit $code)" }
       - name: Collect installers
         if: env.PACKAGE != 'portable'
         shell: pwsh
@@ -101,13 +112,17 @@ jobs:
             $lines += "- $($_.Name) ($([math]::Round($_.Length/1MB,2)) MB) SHA-256 $h"
           }
           $lines += ""
-          $lines += "Verified by this run: type-check, tests, migration register, cargo tests, build. Portable launch check: folder copied elsewhere, process still running after 15 s, maximized state logged (not a functional test)."
+          $lines += "Verified by this run: type-check, tests, migration register, cargo tests, build. Native preview check: the real app was started from a copy of the folder and driven through WebView2 (pages rendered, typing updates, manual Render); result in NATIVE-CHECK.txt inside the artifact."
           $lines += "Not verified: use of the application, offline operation on a clean machine, WebView2 absence behaviour."
           $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: cindrix-imprint-windows-${{ env.PACKAGE }}
           path: |
             out/CindrixImprint-portable
             out/installers
           if-no-files-found: error
+      - name: Fail the run if the native preview check failed
+        if: steps.native.outcome == 'failure'
+        run: exit 1

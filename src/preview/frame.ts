@@ -1,4 +1,5 @@
 import { Previewer } from 'pagedjs';
+import './frame.css';
 
 // Runs inside the preview iframe. The pages are derived from the Markdown; this file only reports what the user did
 // (click, resize, move, drop, delete) to the app, which edits the Markdown. It never edits the pages as a document.
@@ -73,6 +74,11 @@ function placeFixed() {
 async function render(body: string, css: string, a: Pos | null, sel: Sel | null) {
   const t0 = performance.now();
   out.innerHTML = ''; selected = null; handlesEl.innerHTML = '';
+  // Paged.js builds its own <style> elements. If the Content Security Policy blocks them, `sheet` is null and Paged.js later
+  // fails with "Cannot read properties of null (reading 'insertRule')"; say what is really wrong instead.
+  const probe = document.createElement('style'); document.head.appendChild(probe);
+  const blocked = !probe.sheet; probe.remove();
+  if (blocked) throw new Error("Inline styles are blocked by the Content Security Policy (style-src), so Paged.js cannot create its style sheets. Check 'security' in tauri.conf.json.");
   const previewer = new Previewer();
   await previewer.preview(body, [{ 'book.css': css }], out);
   placeFixed(); fit();

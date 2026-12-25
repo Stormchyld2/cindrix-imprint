@@ -58,10 +58,10 @@ export class PreviewScheduler {
   pendingSelection: Sel | null = null;
   private latest: { body: string; css: string } | null = null;
   constructor(private host: HTMLElement, private onUpdate: (i: RenderInfo) => void, private onClick: (c: ClickInfo) => void, private onAction: (a: PageAction) => void, public debounceMs = 350, private url = '/preview-frame.html') {}
-  request(body: string, css: string) {
+  request(body: string, css: string, delay = this.debounceMs) {
     this.latest = { body, css };
     clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => { this.timer = undefined; void this.start(); }, this.debounceMs);
+    this.timer = window.setTimeout(() => { this.timer = undefined; void this.start(); }, delay);
   }
   private async start() {
     if (!this.latest) return;
@@ -76,6 +76,7 @@ export class PreviewScheduler {
     const info = await job.render(body, css, anchor, selection).catch(() => null);
     if (job.destroyed || !info || this.inflight?.gen !== gen) return; // cancelled or stale
     this.inflight = null;
+    if (info.error) { job.destroy(); this.onUpdate(info); return; } // keep the last good pages on screen
     job.show();
     const old = this.front; this.front = job; old?.destroy();
     this.onUpdate(info);

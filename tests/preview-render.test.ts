@@ -94,3 +94,18 @@ test("snippets insert with blank-line padding and every Markdown snippet renders
   for (const s of MARKDOWN_SNIPPETS) expect(renderDocument(s.text)).not.toBe("");
   expect(CSS_SNIPPETS.map((s) => s.label)).toContain("Page numbers (footer)");
 });
+
+test("image syntax and break directives inside code stay literal; ordinary images still render", () => {
+  const md = "Before ![a](artwork/a.png){width=50}\n\n```md\n![x](artwork/x.png){width=10}\n\\pagebreak\n\\column\n```\n\n~~~\n![y](artwork/y.png)\n~~~\n\nInline `![z](artwork/z.png)` and `\\page` text.\n\n\\pagebreak\n\n![b](artwork/b.png)\n";
+  const html = renderDocument(md);
+  expect(html).not.toContain('data-path="artwork/x.png"');
+  expect(html).not.toContain('data-path="artwork/y.png"');
+  expect(html).not.toContain('data-path="artwork/z.png"');
+  expect(html).toContain("![x](artwork/x.png){width=10}");
+  expect(html).toContain("\\pagebreak\n\\column");
+  expect(html).toContain('data-path="artwork/a.png"');
+  expect(html).toContain('data-path="artwork/b.png"');
+  expect((html.match(/break-after:page/g) ?? []).length).toBe(1); // only the real directive
+  expect(html).not.toContain("break-after:column");
+  expect(renderDocument("```\n![u](u.png)\n")).not.toContain("<img"); // unclosed fence
+});

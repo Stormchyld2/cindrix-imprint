@@ -47,15 +47,31 @@ Small and reversible, listed so the owner can object.
 
 ## Implementation status
 
+*Current as of the Native Windows Acceptance Remediation (2026-12-25). Earlier M0 status lines are kept in the repository history.*
+
 | Item | Status |
 | --- | --- |
-| Documentation set | Complete for M0 |
-| Desktop window, identity, minimal shell | Implemented |
-| Smoke tests | Implemented |
-| Homebrewery assessment | Complete; recommendation awaiting approval |
-| All nine product objectives in the baseline, section 5 | **Not started** |
+| Desktop window, identity, maximize on start | Works on Windows (owner test) |
+| Book create/open, chapters (add, rename, reorder by arrows and drag, remove), Markdown editor, toolbar, table dialog, undo/redo | Works on Windows (owner test) |
+| Safe save, Save All, unsaved-change warnings, external-change detection and reload | Works on Windows (owner test) |
+| Library folder selection, refresh, open books, remembered location | Works on Windows (owner test); Library view reworked, see defect W-04 |
+| Live paginated page preview (Paged.js), source mapping, image tools, Homebrewery-derived syntax and snippets | Verified in Chromium with mocked Tauri; **failed in the Windows app** (defect W-01); fix awaiting owner retest |
+| PDF viewer | Opens existing PDFs |
+| PDF export, PDF engine | Not implemented (WebView2 export is a future task) |
+| Windows acceptance | Not yet accepted |
 
-## Verification evidence
+## Windows acceptance defects (first owner test)
+
+| ID | Defect | Root cause | Correction | Evidence | Status |
+| --- | --- | --- | --- | --- | --- |
+| W-01 | Pages pane blank; "Cannot read properties of null (reading 'insertRule')" | Tauri adds a nonce or hash to `style-src` when a page has inline styles; WebView2 then ignores `'unsafe-inline'`, the `<style>` elements Paged.js creates get no style sheet (`sheet` is null) and `insertRule` fails. Reproduced in Chromium with a nonce CSP. Not yet observed in WebView2 itself | `dangerousDisableAssetCspModification: ["style-src"]`; inline styles removed from the frame page; plain diagnostic if styles are blocked; Render is now a manual page refresh | `scripts/e2e-csp.cjs` (Chromium, nonce CSP reproduces, real CSP renders, empty stylesheet renders); `tests/preview-csp.test.ts`; native WebView2 check in CI (`NATIVE-CHECK.txt` in the artifact) | Fix awaiting owner retest |
+| W-02 | Chapter actions clipped; no visible remove | Actions sat on the label line and were hidden until hover; the panel clips overflow | Actions on their own always-visible line per chapter | Chromium at 1000 px wide: 12 of 12 buttons inside the panel | Fixed in mocked run; owner retest |
+| W-03 | Renaming changed only the title, not the file | Rename only edited `book.json` | `rename_section`: sanitised, unique, reserved-name-safe, case-only safe, manifest and Markdown links updated, no overwrite, rolled back if the manifest write fails | 4 new Rust tests | Fixed; owner retest. Limit: only Markdown `](path)` links are rewritten; other mentions are reported |
+| W-04 | Library interface "not working as expected" (no specific symptom) | Not reproduced. Observed: the sidebar Library buttons were unlabelled icons that went to the dashboard, where the book list is below the action cards (scrollbars are hidden) | Dedicated Library view (nav item and every Open Library button) | Chromium: book card visible without scrolling | Needs owner confirmation of the original symptom |
+| W-05 | Notification "Setting changed outside Imprint and was reloaded" (chapter name unverified) | The name comes from the chapter list by path; no defect found | Added a test: right chapter named after reordering; a dirty chapter is never reloaded and shows a conflict banner | `tests/app-save.test.ts` | No defect confirmed |
+| W-06 | Image syntax and breaks in fenced code treated as real | The preprocessor ran on the whole text | Fences and inline code are left literal | `tests/preview-render.test.ts` | Fixed |
+
+## Verification evidence (M0, historical)
 
 Environment: Ubuntu 24.04 x86-64 container, Node.js 22.24.0, Rust 1.97.0, WebKitGTK 2.52.6,
 Tauri 2.13.1, Svelte 5.63.0.

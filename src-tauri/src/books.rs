@@ -203,6 +203,122 @@ pub fn manage_section(root: String, expected: String, action: String, index: usi
     if let Err(e)=result { return Err(if let Some(path)=created {format!("{e}; new source retained at {}",path.display())} else {e}); }
     load(&root)
 }
+
+// ---- renaming a chapter's display title together with its Markdown file ---------------------------------------------
+const RESERVED: [&str; 22] = ["con","prn","aux","nul","com1","com2","com3","com4","com5","com6","com7","com8","com9","lpt1","lpt2","lpt3","lpt4","lpt5","lpt6","lpt7","lpt8","lpt9"];
+/// A safe file stem from a title: ASCII letters and digits, lower case, words joined by '-'. Windows device names get a leading '_'.
+pub fn sanitize_stem(title: &str) -> String {
+    let slug: String = title.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+    let slug = slug.split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
+    let slug: String = slug.chars().take(80).collect();
+    let slug = if slug.is_empty() { "section".to_string() } else { slug };
+    if RESERVED.contains(&slug.as_str()) { format!("_{slug}") } else { slug }
+}
+/// Chooses the new file name for `title`: keeps a numeric prefix ("01-"), never collides (case-insensitively) with another file or manifest entry.
+pub fn plan_file_name(title: &str, current: &str, taken: &[String]) -> String {
+    let stem = Path::new(current).file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let prefix: String = { let digits: String = stem.chars().take_while(|c| c.is_ascii_digit()).collect(); if !digits.is_empty() && stem[digits.len()..].starts_with(['-', '_']) { format!("{digits}{}", &stem[digits.len()..digits.len() + 1]) } else { String::new() } };
+    let base = format!("{prefix}{}", sanitize_stem(title));
+    let is_taken = |name: &str| taken.iter().any(|t| t.eq_ignore_ascii_case(name) && !t.eq_ignore_ascii_case(current));
+    let mut candidate = format!("{base}.md");
+    let mut n = 2;
+    while is_taken(&candidate) { candidate = format!("{base}-{n}.md"); n += 1; }
+    candidate
+}
+/// Rewrites Markdown link targets `](old)` that point at `old_path` (book-relative) in `text`, which lives at `doc_path`.
+pub fn rewrite_links(text: &str, doc_path: &str, old_path: &str, new_path: &str) -> (String, usize) {
+    let dir: Vec<&str> = doc_path.split('/').collect::<Vec<_>>()[..doc_path.split('/').count() - 1].to_vec();
+    let rel = |target: &str| -> String {
+        let t: Vec<&str> = target.split('/').collect();
+        let mut common = 0; while common < dir.len() && common < t.len() - 1 && dir[common] == t[common] { common += 1; }
+        let mut parts: Vec<String> = vec!["..".into(); dir.len() - common];
+        parts.extend(t[common..].iter().map(|s| s.to_string()));
+        parts.join("/")
+    };
+    let forms = [(rel(old_path), rel(new_path)), (old_path.to_string(), new_path.to_string())];
+    let mut out = text.to_string(); let mut count = 0;
+    for (from, to) in forms {
+        for tail in [")", "#"] {
+            for lead in ["](", "](./"] {
+                let needle = format!("{lead}{from}{tail}");
+                let hits = out.matches(&needle).count();
+                if hits > 0 { out = out.replace(&needle, &format!("{lead}{to}{tail}")); count += hits; }
+            }
+        }
+    }
+    (out, count)
+}
+#[derive(Serialize)]
+pub struct RenameResult { loaded: Loaded, new_path: String, warnings: Vec<String> }
+/// Renames a section's display title and its Markdown file together. Stops with an error before anything is changed when
+/// the plan is unsafe; if the manifest cannot be written the file is renamed back.
+pub fn rename_section_inner(root: &str, expected: &str, index: usize, title: &str) -> Result<RenameResult, String> {
+    let root = Path::new(root).canonicalize().map_err(|e| e.to_string())?;
+    let book = read_book(&root)?;
+    let manifest_file = resolve(&root, "book.json")?;
+    let original = fs::read_to_string(&manifest_file).map_err(|e| e.to_string())?;
+    if original != expected { return Err("Manifest changed externally; reopen book.".into()); }
+    let title = title.trim();
+    if title.is_empty() || title.len() > 160 || title.chars().any(char::is_control) { return Err("Invalid title".into()); }
+    let section = book.sections.get(index).ok_or("Invalid section index")?;
+    let old_rel = section.path.clone();
+    let old_file = resolve(&root, &old_rel)?;
+    let dir_rel = old_rel.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
+    let current_name = old_rel.rsplit('/').next().unwrap_or("").to_string();
+    let mut taken: Vec<String> = book.sections.iter().filter_map(|s| s.path.strip_prefix(&format!("{dir_rel}/")).map(str::to_string)).collect();
+    if let Ok(entries) = fs::read_dir(old_file.parent().ok_or("Missing parent")?) { taken.extend(entries.flatten().filter_map(|e| e.file_name().to_str().map(str::to_string))); }
+    let new_name = plan_file_name(title, &current_name, &taken);
+    let new_rel = format!("{dir_rel}/{new_name}");
+    let mut manifest: serde_json::Value = serde_json::from_str(&original).map_err(|e| e.to_string())?;
+    manifest["sections"][index]["title"] = serde_json::Value::String(title.into());
+    let mut warnings = vec![];
+    let renamed = new_name != current_name;
+    let new_file = old_file.with_file_name(&new_name);
+    if renamed {
+        if new_name.eq_ignore_ascii_case(&current_name) { // case-only change: go through a temporary name so case-insensitive file systems accept it
+            let temp = old_file.with_file_name(format!(".{current_name}.renaming"));
+            if temp.exists() { return Err(format!("Leftover file {} is in the way; remove it and try again.", temp.display())); }
+            fs::rename(&old_file, &temp).map_err(|e| format!("Could not rename {}: {e}", old_file.display()))?;
+            if let Err(e) = fs::rename(&temp, &new_file) { let _ = fs::rename(&temp, &old_file); return Err(format!("Could not rename to {}: {e}", new_file.display())); }
+        } else {
+            if new_file.exists() { return Err(format!("{} already exists; nothing was changed.", new_file.display())); }
+            fs::rename(&old_file, &new_file).map_err(|e| format!("Could not rename {}: {e}", old_file.display()))?;
+        }
+        manifest["sections"][index]["path"] = serde_json::Value::String(new_rel.clone());
+    }
+    let write = (|| -> Result<(), String> {
+        let mut temp = tempfile::NamedTempFile::new_in(manifest_file.parent().ok_or("Missing parent")?).map_err(|e| e.to_string())?;
+        serde_json::to_writer_pretty(&mut temp, &manifest).map_err(|e| e.to_string())?;
+        temp.write_all(b"\n").map_err(|e| e.to_string())?;
+        temp.as_file().sync_all().map_err(|e| e.to_string())?;
+        if fs::read_to_string(&manifest_file).map_err(|e| e.to_string())? != original { return Err("Manifest changed during edit".into()); }
+        if let Err(first) = temp.persist(&manifest_file) {
+            let mut target = fs::OpenOptions::new().write(true).truncate(true).open(&manifest_file).map_err(|e| format!("{} (and in place: {e})", first.error))?;
+            target.write_all(&serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?).and_then(|_| target.write_all(b"\n")).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = write {
+        if renamed { let _ = fs::rename(&new_file, &old_file); }
+        return Err(format!("{e}; the file name was restored."));
+    }
+    if renamed {
+        // Update Markdown links to the old name in the other documents (through the same safe save as the editor).
+        let mut updated = 0;
+        for (i, other) in book.sections.iter().enumerate() {
+            if i == index { continue; }
+            let Ok(path) = resolve(&root, &other.path) else { continue };
+            let Ok(text) = fs::read_to_string(&path) else { continue };
+            let (next, n) = rewrite_links(&text, &other.path, &old_rel, &new_rel);
+            if n > 0 { match save_source_inner(&root.to_string_lossy(), &other.path, &text, &next) { Ok(_) => updated += n, Err(e) => warnings.push(format!("Could not update links in {}: {e}", other.path)) } }
+            else if text.contains(&current_name) { warnings.push(format!("{} mentions {current_name} in a form that was not changed (only Markdown links are updated).", other.path)); }
+        }
+        if updated > 0 { warnings.push(format!("Updated {updated} Markdown link{} to the renamed file.", if updated == 1 { "" } else { "s" })); }
+    }
+    Ok(RenameResult { loaded: load(&root)?, new_path: new_rel, warnings })
+}
+#[tauri::command]
+pub fn rename_section(root: String, expected: String, index: usize, title: String) -> Result<RenameResult, String> { rename_section_inner(&root, &expected, index, &title) }
 #[tauri::command]
 pub fn validate_book(root: String) -> Result<String,String> {
     let root = Path::new(&root).canonicalize().map_err(|e| e.to_string())?;
@@ -555,6 +671,54 @@ mod tests {
         assert!(import_image_inner(&book.root, "../evil.png", &[1]).unwrap().starts_with("artwork/evil"));
         assert!(read_artwork(book.root.clone(), "book.json".into()).is_err());
         assert!(read_artwork(book.root.clone(), "artwork/../book.json".into()).is_err());
+    }
+    #[test] fn file_names_are_sanitized_unique_and_never_reserved() {
+        assert_eq!(sanitize_stem("The Map: Part 1?"), "the-map-part-1");
+        assert_eq!(sanitize_stem("CON"), "_con"); assert_eq!(sanitize_stem("???"), "section");
+        let taken = vec!["01-intro.md".to_string(), "01-the-map.md".to_string(), "01-The-Map-2.md".to_string()];
+        assert_eq!(plan_file_name("The Map", "01-intro.md", &taken), "01-the-map-3.md");
+        assert_eq!(plan_file_name("Intro", "01-intro.md", &taken), "01-intro.md");
+        assert_eq!(plan_file_name("INTRO", "01-Intro.md", &taken), "01-intro.md"); // case-only
+        assert_eq!(plan_file_name("Aux", "chapter-1.md", &[]), "_aux.md");
+    }
+    #[test] fn links_to_a_renamed_chapter_are_rewritten_in_relative_and_book_relative_form() {
+        let (t, n) = rewrite_links("See [a](old.md) and [b](./old.md#x) and [c](../front-matter/old.md) and [d](manuscript/chapters/old.md).", "manuscript/chapters/other.md", "manuscript/chapters/old.md", "manuscript/chapters/new.md");
+        assert_eq!(n, 3); assert!(t.contains("](new.md)") && t.contains("](./new.md#x)") && t.contains("](manuscript/chapters/new.md)") && t.contains("../front-matter/old.md"));
+        let (t2, n2) = rewrite_links("[x](../chapters/old.md)", "manuscript/front-matter/t.md", "manuscript/chapters/old.md", "manuscript/chapters/new.md");
+        assert_eq!((t2.as_str(), n2), ("[x](../chapters/new.md)", 1));
+    }
+    #[test] fn renaming_a_chapter_renames_its_file_keeps_content_and_updates_manifest_and_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = sample(dir.path());
+        let root = book.root.clone();
+        let old = book.book.sections[1].path.clone();
+        let before = fs::read_to_string(dir.path().join("persist").join(&old)).unwrap();
+        let manifest = fs::read_to_string(dir.path().join("persist/book.json")).unwrap();
+        let other = book.book.sections[0].path.clone();
+        let other_file = dir.path().join("persist").join(&other);
+        let old_name = old.rsplit('/').next().unwrap();
+        fs::write(&other_file, format!("{}\nSee [it](../chapters/{old_name}).\n", fs::read_to_string(&other_file).unwrap())).unwrap();
+        let result = rename_section_inner(&root, &manifest, 1, "A Brand New Name").unwrap();
+        assert!(result.new_path.ends_with("01-a-brand-new-name.md"), "{}", result.new_path);
+        assert!(!dir.path().join("persist").join(&old).exists());
+        assert_eq!(fs::read_to_string(dir.path().join("persist").join(&result.new_path)).unwrap(), before);
+        assert_eq!(result.loaded.book.sections[1].title.as_deref(), Some("A Brand New Name"));
+        assert_eq!(result.loaded.book.sections[1].path, result.new_path);
+        assert!(fs::read_to_string(&other_file).unwrap().contains("(../chapters/01-a-brand-new-name.md)"));
+        // a stale manifest is refused and nothing changes
+        assert!(rename_section_inner(&root, &manifest, 1, "Other").is_err());
+        assert!(dir.path().join("persist").join(&result.new_path).exists());
+    }
+    #[test] fn renaming_to_an_existing_name_picks_a_new_one_and_never_overwrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = sample(dir.path());
+        let manifest = fs::read_to_string(dir.path().join("persist/book.json")).unwrap();
+        let existing = dir.path().join("persist").join(&book.book.sections[0].path);
+        let before = fs::read_to_string(&existing).unwrap();
+        let title = existing.file_stem().unwrap().to_string_lossy().to_string();
+        let result = rename_section_inner(&book.root, &manifest, 1, &title).unwrap();
+        assert_ne!(result.new_path, book.book.sections[0].path);
+        assert_eq!(fs::read_to_string(&existing).unwrap(), before);
     }
     #[test] fn save_rejects_paths_outside_the_manifest() {
         let dir = tempfile::tempdir().unwrap();
