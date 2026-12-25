@@ -1,8 +1,8 @@
 <script lang="ts">
  import {onMount} from 'svelte';
  import {basicSetup} from 'codemirror';
- import {EditorState,Compartment} from '@codemirror/state';
- import {EditorView} from '@codemirror/view';
+ import {EditorState,Compartment,Prec} from '@codemirror/state';
+ import {EditorView,keymap} from '@codemirror/view';
  import {markdown} from '@codemirror/lang-markdown';
  import {css} from '@codemirror/lang-css';
  import {oneDark} from '@codemirror/theme-one-dark';
@@ -10,7 +10,8 @@
  import {tags} from '@lezer/highlight';
  import {undo,redo} from '@codemirror/commands';
  import {openSearchPanel} from '@codemirror/search';
- import {Plus,Heading2,Bold,Italic,List,Image as ImageIcon,Table2,Undo2,Redo2,Search} from 'lucide-svelte';
+ import {Plus,Bold,Italic,List,Image as ImageIcon,Table2,Undo2,Redo2,Search} from 'lucide-svelte';
+import {setHeading,toggleEmphasis,toggleBullets,type Edit} from '../lib/format';
  import {MARKDOWN_SNIPPETS,CSS_SNIPPETS,snippetInsertion} from '../lib/snippets';
  import {buildMarkdownTable,tableInsertion,clampTable,TABLE_LIMITS} from '../lib/markdown-table';
  import type {ViewState} from '../lib/workspace-state';
@@ -60,6 +61,7 @@ export function getText():string{return view?view.state.doc.toString():value;}
  function emitState(){clearTimeout(stateTimer);stateTimer=window.setTimeout(()=>onstate?.({...remembered}),400);}
  export function getViewState():ViewState{return {...remembered};}
  function applyScroll(){if(!view||host.offsetHeight===0)return;const top=remembered.top;requestAnimationFrame(()=>{if(view&&host.offsetHeight>0)view.scrollDOM.scrollTop=top;});}
+ let hLevel=$state(0);
  let lastLine=0;
  let host:HTMLDivElement;
  let view:EditorView|undefined;
@@ -79,7 +81,7 @@ export function getText():string{return view?view.state.doc.toString():value;}
  },{dark:true});
  const headingStyle=syntaxHighlighting(HighlightStyle.define([{tag:[tags.heading,tags.heading1,tags.heading2,tags.heading3,tags.heading4],color:'var(--accent-hover)',fontWeight:'bold'}]));
  onMount(()=>{
-   view=new EditorView({parent:host,state:EditorState.create({doc:value,extensions:[basicSetup,oneDark,appearance,headingStyle,mode==='CSS'?css():markdown(),EditorView.lineWrapping,drops,readOnly.of([EditorState.readOnly.of(disabled),EditorView.editable.of(!disabled)]),EditorView.updateListener.of(u=>{if(u.selectionSet||u.docChanged){const m=u.state.selection.main;remembered={...remembered,anchor:m.anchor,head:m.head};emitState();}if(oncursor&&u.selectionSet&&!u.docChanged){const ln=u.state.doc.lineAt(u.state.selection.main.head).number;if(ln!==lastLine){lastLine=ln;oncursor(ln);}}if(u.docChanged && u.state.doc.toString()!==value) onchange(u.state.doc.toString());})]})});
+   view=new EditorView({parent:host,state:EditorState.create({doc:value,extensions:[Prec.high(keymap.of(mode==='Markdown'?[{key:'Mod-b',run:()=>{emphasis('bold');return true;}},{key:'Mod-i',run:()=>{emphasis('italic');return true;}}]:[])),basicSetup,oneDark,appearance,headingStyle,mode==='CSS'?css():markdown(),EditorView.lineWrapping,drops,readOnly.of([EditorState.readOnly.of(disabled),EditorView.editable.of(!disabled)]),EditorView.updateListener.of(u=>{if(u.selectionSet||u.docChanged){const m=u.state.selection.main;remembered={...remembered,anchor:m.anchor,head:m.head};emitState();const hm=/^(#{1,6})[ \t]+\S/.exec(u.state.doc.lineAt(m.head).text);hLevel=hm?hm[1].length:0;}if(oncursor&&u.selectionSet&&!u.docChanged){const ln=u.state.doc.lineAt(u.state.selection.main.head).number;if(ln!==lastLine){lastLine=ln;oncursor(ln);}}if(u.docChanged && u.state.doc.toString()!==value) onchange(u.state.doc.toString());})]})});
    if(restore){const len=view.state.doc.length;const a=Math.min(restore.anchor,len);lastLine=view.state.doc.lineAt(a).number;view.dispatch({selection:{anchor:a,head:Math.min(restore.head,len)}});}
    const onScroll=()=>{if(host.offsetHeight>0){remembered={...remembered,top:view!.scrollDOM.scrollTop};emitState();}};
    view.scrollDOM.addEventListener('scroll',onScroll);
@@ -89,6 +91,13 @@ export function getText():string{return view?view.state.doc.toString():value;}
  });
  $effect(()=>{const next=value;if(view && view.state.doc.toString()!==next) view.dispatch({changes:{from:0,to:view.state.doc.length,insert:next}});});
  $effect(()=>{const locked=disabled;view?.dispatch({effects:readOnly.reconfigure([EditorState.readOnly.of(locked),EditorView.editable.of(!locked)])});});
+ function applyEdit(e:Edit|null){
+   if(!view||disabled||!e)return;
+   view.dispatch({changes:{from:e.from,to:e.to,insert:e.insert},selection:{anchor:e.anchor,head:e.head},userEvent:'input.format'});view.focus();
+ }
+ function heading(level:number){if(!view)return;const {from,to}=view.state.selection.main;applyEdit(setHeading(view.state.doc.toString(),from,to,level));}
+ function emphasis(kind:'bold'|'italic'){if(!view)return;const {from,to}=view.state.selection.main;applyEdit(toggleEmphasis(view.state.doc.toString(),from,to,kind));}
+ function bullets(){if(!view)return;const {from,to}=view.state.selection.main;applyEdit(toggleBullets(view.state.doc.toString(),from,to));}
  function wrap(before:string,after='',fallback='text'){
    if(!view||disabled)return;
    const {from,to}=view.state.selection.main;
@@ -123,10 +132,12 @@ export function getText():string{return view?view.state.doc.toString():value;}
 </script>
 <div class="format-toolbar">
  {#if mode==='Markdown'}
- <button class="icon-btn" title="Heading 2" aria-label="Heading 2" disabled={disabled} onclick={()=>wrap('## ','','Heading')}><Heading2 size={17}/></button>
- <button class="icon-btn" title="Bold (wrap selection in **)" aria-label="Bold" disabled={disabled} onclick={()=>wrap('**','**')}><Bold size={17}/></button>
- <button class="icon-btn" title="Italic (wrap selection in *)" aria-label="Italic" disabled={disabled} onclick={()=>wrap('*','*')}><Italic size={17}/></button>
- <button class="icon-btn" title="Bulleted list item" aria-label="Bulleted list" disabled={disabled} onclick={()=>wrap('- ','','Item')}><List size={17}/></button>
+ <select class="heading-select" title="Heading level of the current line" aria-label="Heading level" disabled={disabled} value={String(hLevel)} onchange={(e)=>{heading(Number(e.currentTarget.value));e.currentTarget.value=String(hLevel);}}>
+  <option value="0">Paragraph</option>{#each [1,2,3,4,5,6] as n}<option value={String(n)}>Heading {n}</option>{/each}
+ </select>
+ <button class="icon-btn" title="Bold: wrap the selection or word, or remove bold again (Ctrl+B)" aria-label="Bold" disabled={disabled} onclick={()=>emphasis('bold')}><Bold size={17}/></button>
+ <button class="icon-btn" title="Italic: wrap the selection or word, or remove italic again (Ctrl+I)" aria-label="Italic" disabled={disabled} onclick={()=>emphasis('italic')}><Italic size={17}/></button>
+ <button class="icon-btn" title="Bulleted list: add or remove bullets on the selected lines" aria-label="Bulleted list" disabled={disabled} onclick={bullets}><List size={17}/></button>
  <button class="icon-btn" title="Insert image reference" aria-label="Insert image" disabled={disabled} onclick={()=>wrap('![',' ](../../artwork/illustrations/image.png)','Description')}><ImageIcon size={17}/></button>
  <button class="icon-btn" title="Insert table…" aria-label="Insert table" disabled={disabled} onclick={openTable}><Table2 size={17}/></button>
  <span class="toolbar-sep"></span>

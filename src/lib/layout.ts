@@ -37,7 +37,7 @@ export function engineCss(layout: Layout, sections: SectionLayout[]): string {
     '.doc.start-page { break-before: page; }',
     '.doc.type-title { break-after: page; }',
     cols ? `.pagedjs_page_content > div { column-count: 2; column-gap: ${layout.columnGap}; column-fill: auto;${layout.columnRule ? ' column-rule: 0.5pt solid #8a8f98;' : ''} }` : '',
-    cols ? '.doc.cols-1, .imprint-span, .block.full, .full-width { column-span: all; }' : '.imprint-span { column-span: none; }',
+    cols ? '.doc.cols-1, .imprint-span, .block.full, .block.wide, .full-width { column-span: all; }' : '.imprint-span { column-span: none; }',
     'table { border-collapse: collapse; }',
     'thead { display: table-header-group; }',
     'tr, img { break-inside: avoid; }',

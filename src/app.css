@@ -69,3 +69,4 @@ button.danger,.icon-btn.danger:hover{border-color:var(--danger);color:var(--dang
 .doc-layout{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;align-items:end;margin:6px 0;padding:6px 0;border-top:1px solid var(--border,#343C46)}
 .doc-layout strong{grid-column:1/-1}
 label.check{display:flex;align-items:center;gap:8px}
+.heading-select{padding:4px 6px;font-size:12px}

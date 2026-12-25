@@ -19,3 +19,27 @@ Source: naturalcrit/homebrewery at eafaba4, MIT. Its parser is the separate pack
 | 13 | Other utilities | `{.class}` attribute injection, variables, marked-emoji | none | **Not done**: injection of classes into the preceding element and `$[var]` variables need a deeper change to the per-block source-line mapping; proposed for owner decision |
 
 Verification of the adapted features is in `scripts/e2e-homebrewery.cjs` (real GUI run, Chromium, Tauri calls mocked) and `tests/preview-render.test.ts`.
+
+## Upstream comparison for the manual acceptance remediation (2026-12-25)
+
+Read for this round (raw files at the repository HEAD on 2026-12-25, package version 3.24.3, licence field MIT; the repository's LICENSE file itself could not be fetched through the allowed network, so the licence rests on the package.json declaration and the earlier assessment at eafaba4): `client/homebrew/brewRenderer/brewRenderer.jsx` and `.less`, `client/homebrew/editor/snippetbar/snippetbar.jsx`, `themes/V3/Blank/snippets.js` and `style.less`, `themes/V3/5ePHB/snippets/monsterblock.gen.js`, `coverpage.gen.js`, `classfeature.gen.js`.
+
+How upstream works: the source text is split on `\page` (regex `PAGEBREAK_REGEX_V3`) into fixed-size `.page` elements, so pagination is manual. Each page is a CSS multi-column box (`column-count: 2; column-fill: auto`). `\column` becomes an invisible `.columnSplit` with `break-after: always`. Full-width content uses `.wide { column-span: all }` and a `.columnWrapper` that inherits the column settings. Page numbers are absolutely positioned `{{pageNumber}}` boxes. The brew renderer appends an artificial column break at the end of each page to imitate `column-fill: auto`.
+
+| Capability | Class | Imprint decision |
+|---|---|---|
+| Page break `\page`, `\pagebreak` | Existing | Kept; now a `.page-break` element with the rule in the stylesheet (Paged.js ignores inline break styles) |
+| Column break `\column` | Existing, adapted | `.column-break { break-after: column }`; behaviour independent of upstream |
+| Two columns, `column-fill: auto` | Adapted (idea) | Same CSS idea, but inside Paged.js pages with a column-aware overflow check (`src/preview/columns.ts`); no per-page containers |
+| Full width (`.wide`) | Adapted | `.block.wide` accepted as an alias of `.block.full` (`column-span: all`) for compatibility; class name only, no upstream code copied |
+| Tables, definition lists, sub/superscript | Existing (npm, MIT) | Unchanged |
+| Styled blocks and spans (`{{...}}`) | Existing (adapted, MIT) | Unchanged grammar; the default stylesheet now gives them a visible look |
+| Quote, read-aloud, GM-only, rules example, stat block, descriptive text boxes | Requires new implementation | Neutral versions written for Imprint (`.block.quote`, `.readaloud`, `.gm-only`, `.rules-example`, `.statblock`); upstream equivalents are D&D themed (monster block) and were not imported |
+| Page numbers and footers | Incompatible as upstream does it | Done with `@page` margin boxes (Paged.js native), title page suppressed through a named page |
+| Manual pagination (`.page` containers, artificial padding) | Incompatible | Not used; Imprint keeps automatic pagination |
+| `.page`-scoped upstream CSS selectors | Incompatible | Upstream themes target `.page .block`; Imprint pages have no `.page` ancestor, so upstream theme CSS is not drop-in |
+| Cover pages, table of contents, index, footnotes, licence/footer snippets | Requires new implementation | Not built (outside this authorization); recorded in the parking lot |
+| Stylesheet editing | Existing | Book stylesheet editor kept; reusable stylesheet library added |
+| `{.class}` injection and `$[variables]` | Not approved | Unchanged: not implemented |
+
+No upstream source code was copied in this round. Provenance of code reused earlier is unchanged in `docs/CODE-REUSE-REGISTER.md`.

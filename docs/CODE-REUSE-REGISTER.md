@@ -35,3 +35,7 @@ Tests: `tests/preview-render.test.ts`; GUI run `scripts/e2e-homebrewery.cjs`. Wi
 
 Source repository and exact revision; files reused; dependency closure; copyright and licence (and asset rights);
 modifications; tests run and what remains unverified.
+
+## Manual acceptance remediation (2026-12-25)
+
+Paged.js 0.5.0 (MIT): `src/preview/columns.ts` replaces `Layout.prototype.firstOverflowingChild` at run time with a per-fragment check; the structure follows `src/chunker/layout.js` of pagedjs 0.5.0 (MIT, copyright the Paged.js authors). Homebrewery 3.24.3 (MIT): the `.wide` class name and the idea of `column-span: all` for full-width content; no code copied. No new npm dependencies.

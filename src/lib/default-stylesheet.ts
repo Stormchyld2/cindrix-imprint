@@ -88,5 +88,5 @@ span.inline-block { display: inline; }
 .center { text-align: center; } .right { text-align: right; }
 .outline { outline: 0.75pt solid var(--accent); }
 .no-break { break-inside: avoid; }
-.block.full { column-span: all; }
+.block.full, .block.wide { column-span: all; }
 `;
