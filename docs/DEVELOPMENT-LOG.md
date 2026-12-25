@@ -26,3 +26,7 @@ The repository was empty when work began: no commits and no branches.
   Imprint or Windows.
 
 **Next:** stopped for owner review. M1 is not authorized.
+
+## 2026-12-25 (UTC): Donor and renderer assessment
+
+Added `docs/research/RENDERER-ASSESSMENT.md`: donor classification, Paged.js vs Vivliostyle vs Homebrewery comparison (tested in WebKitGTK on Linux; nothing on Windows), AGPL notes, recommended M1 approach and revised estimate. M1 not started; waiting for owner approval of D8 to D10.

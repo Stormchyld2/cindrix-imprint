@@ -40,7 +40,7 @@ Small and reversible, listed so the owner can object.
 | D4 | What license should this public repository carry? | Owner's choice. Until then it grants no reuse rights |
 | D5 | How should Windows installers provide WebView2? | Bundle the offline installer. Tauri's default downloads WebView2 if it is missing, which needs a connection |
 | D6 | Where will Windows verification run? | An owner machine or a hosted Windows build, arranged before M1 needs PDF results |
-| D8 | Which renderer architecture for M1? | See [RENDERER-ASSESSMENT.md](research/RENDERER-ASSESSMENT.md), section 8 |
+| D8 | Which renderer architecture for M1? | Paged.js preview, marked-hbfm, Blackbox books.rs and editor; see [RENDERER-ASSESSMENT.md](research/RENDERER-ASSESSMENT.md), section 8 |
 | D9 | Vivliostyle is AGPL-3.0. Accept that, or use the MIT Paged.js route? | Use Paged.js, and keep Vivliostyle as a later option only if owner accepts AGPL |
 | D10 | Blackbox-Publisher has no license file. Confirm that its code may be reused here | Owner's confirmation, then add a header note on copied files |
 | D7 | Which page sizes matter first? | Decide before M1 styles are written; Homebrewery offers US Letter only |
