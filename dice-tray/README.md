@@ -61,7 +61,7 @@ GitHub Actions builds an APK on every push that touches `dice-tray/`
 run's Artifacts, copy it to the phone and open it to install (allow installs from
 that source when Android asks).
 
-Release APK builds require a permanent signing key configured through repository secrets: `ANDROID_KEYSTORE_BASE64` (the .jks file, base64-encoded), `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. Keep the key backed up offline. The Android application identifier remains `com.blackboxprotocol.dicetray` for update compatibility. Increase the application version for subsequent releases.
+APK builds use a temporary signing key when permanent signing secrets are absent. Updating a temporarily signed installation requires uninstalling it first. For persistent signing, configure repository secrets: `ANDROID_KEYSTORE_BASE64` (the .jks file, base64-encoded), `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. Keep the key backed up offline. The Android application identifier remains `com.blackboxprotocol.dicetray` for update compatibility. Increase the application version for subsequent releases.
 
 To build locally, install Android Studio with the SDK and NDK, set `ANDROID_HOME`
 and `NDK_HOME`, then:
