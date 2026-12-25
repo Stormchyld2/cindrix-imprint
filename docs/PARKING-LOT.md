@@ -36,3 +36,8 @@ Worthwhile Homebrewery capabilities that were not authorized, for owner review:
 - **Side-by-side tables** and the other `.columnWrapper`-style helpers.
 - **Legacy upstream theme CSS** (needs a `.page` compatibility wrapper).
 - **Panel-width restore for narrow windows**, **Windows-native keyboard shortcuts help**.
+
+## Raised during Remediation Package 01
+- **Long-manuscript rendering:** render time grows faster than linearly (113 pages about 57 s). Rendering one chapter at a time or incremental repagination would fix it; both are architectural.
+- **Unlocked picture aspect ratio** (needs natural image size at edit time).
+- **Native harness seed for the Artwork Library** (validation-only Rust command).
