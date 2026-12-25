@@ -30,3 +30,13 @@ The repository was empty when work began: no commits and no branches.
 ## 2026-12-25 (UTC): Donor and renderer assessment
 
 Added `docs/research/RENDERER-ASSESSMENT.md`: donor classification, Paged.js vs Vivliostyle vs Homebrewery comparison (tested in WebKitGTK on Linux; nothing on Windows), AGPL notes, recommended M1 approach and revised estimate. M1 not started; waiting for owner approval of D8 to D10.
+
+## 2026-12-25 (UTC): Blackbox-Publisher application migrated
+
+Imported the application from Stormchyld2/Blackbox-Publisher `feature/publisher-workspace` (a931f3e) as the
+foundation (see `docs/inherited/PROVENANCE.md`), rebranded it, and merged dependencies. Checked on Linux only:
+`npm run check` (0 errors, 8 warnings), `vitest` 3 passed, `node --test` 1 passed, `cargo test` 6 passed, the
+debug app builds and launches under Xvfb and shows the Imprint dashboard and editor workspace.
+Not working or not verified: PDF preview and export (the inherited engine expects a Windows portable package with
+node.exe and a bundled browser, so the app shows "Engine Offline"), anything on Windows, native file dialogs.
+The preview is still the inherited PDF preview; the paginated HTML preview is the next assignment.
