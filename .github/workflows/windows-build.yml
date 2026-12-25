@@ -1,14 +1,24 @@
 name: Windows build
-# Builds the installable Windows app (NSIS and MSI) and uploads it as a workflow artifact.
-# UNTESTED: written without access to a Windows runner. The PDF engine (Node + Vivliostyle + a browser) is not
-# bundled yet, so "Export PDF" and the preview will show "Engine Offline" in this build.
+# Builds Cindrix Imprint for Windows. Manual runs choose the package type; Portable is the default.
+#   portable  : ZIP containing the application executable and a README (no installer)
+#   installer : NSIS and MSI installers
+#   both      : all of the above
+# Known limitation: the PDF engine (Node.js + Vivliostyle CLI + a browser) is NOT bundled, so PDF preview and
+# export report "Engine Offline". The original portable engine assembly is archived in
+# docs/inherited/blackbox-publisher-a931f3e/.github/workflows/windows-desktop.yml.archived and is not active.
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-0o86qv]
+    inputs:
+      package:
+        description: 'Package to build'
+        type: choice
+        options: [portable, installer, both]
+        default: portable
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      PACKAGE: ${{ inputs.package || 'portable' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,11 +29,47 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+      - run: npm run verify:migration
       - run: cargo test --manifest-path src-tauri/Cargo.toml
-      - run: npx tauri build
+      - name: Build (executable only)
+        if: env.PACKAGE == 'portable'
+        run: npx tauri build --no-bundle
+      - name: Build (executable and installers)
+        if: env.PACKAGE != 'portable'
+        run: npx tauri build
+      - name: Assemble portable ZIP
+        if: env.PACKAGE != 'installer'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = New-Item -ItemType Directory -Path 'out/CindrixImprint-portable' -Force
+          Copy-Item src-tauri/target/release/cindrix-imprint.exe $dir
+          Copy-Item docs/WINDOWS-PACKAGING.md "$dir/README.md"
+          Copy-Item docs/inherited/blackbox-publisher-a931f3e/docs/THIRD-PARTY-LICENSES.md "$dir/INHERITED-THIRD-PARTY-LICENSES.md"
+          Compress-Archive -Path "$dir/*" -DestinationPath out/CindrixImprint-portable-windows-x64.zip -Force
+      - name: Collect installers
+        if: env.PACKAGE != 'portable'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out/installers | Out-Null
+          Copy-Item src-tauri/target/release/bundle/nsis/*.exe out/installers
+          Copy-Item src-tauri/target/release/bundle/msi/*.msi out/installers
+      - name: Build report
+        shell: pwsh
+        run: |
+          $lines = @("# Windows build report", "", "Package requested: $env:PACKAGE", "")
+          Get-ChildItem out -Recurse -File | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
+            $lines += "- $($_.FullName.Substring((Get-Location).Path.Length+1)) ($([math]::Round($_.Length/1MB,2)) MB) SHA-256 $h"
+          }
+          $lines += ""
+          $lines += "Not verified by this workflow: launch on a clean machine, offline operation, WebView2 presence."
+          $lines += "Limitation: PDF rendering is unavailable in this build (the PDF engine is not bundled)."
+          $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8
       - uses: actions/upload-artifact@v4
         with:
-          name: cindrix-imprint-windows
+          name: cindrix-imprint-windows-${{ env.PACKAGE }}
           path: |
-            src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/bundle/msi/*.msi
+            out/*.zip
+            out/installers/*
+          if-no-files-found: error

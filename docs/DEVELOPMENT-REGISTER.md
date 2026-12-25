@@ -42,7 +42,7 @@ Small and reversible, listed so the owner can object.
 | D6 | Where will Windows verification run? | An owner machine or a hosted Windows build, arranged before M1 needs PDF results |
 | D8 | Which renderer architecture for M1? | Paged.js preview, marked-hbfm, Blackbox books.rs and editor; see [RENDERER-ASSESSMENT.md](research/RENDERER-ASSESSMENT.md), section 8 |
 | D9 | Vivliostyle is AGPL-3.0. Accept that, or use the MIT Paged.js route? | Use Paged.js, and keep Vivliostyle as a later option only if owner accepts AGPL |
-| D10 | Blackbox-Publisher has no license file. Confirm that its code may be reused here | Owner's confirmation, then add a header note on copied files |
+| D10 | *Closed 2026-12-25.* The owner confirmed that his own Blackbox-Publisher code may be reused and modified in Imprint | Provenance recorded in `docs/inherited/PROVENANCE.md`; no further action |
 | D7 | Which page sizes matter first? | Decide before M1 styles are written; Homebrewery offers US Letter only |
 
 ## Implementation status
