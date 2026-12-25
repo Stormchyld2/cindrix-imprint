@@ -1,12 +1,12 @@
 <script lang="ts">
-  import publicationTitles from '../templates/blackbox-publications.json';
+  import publicationTitles from '../templates/sample-series.json';
   import fixture from '../prototype/book.json';
   import title from '../prototype/manuscript/title.md?raw';
   import chapter from '../prototype/manuscript/chapter.md?raw';
   import reference from '../prototype/manuscript/reference.md?raw';
   import css from '../prototype/book.css?raw';
 
-  import { LayoutDashboard, BookOpen, FolderOpen, Plus, LibraryBig, PanelLeft, PanelRight, Save, FileDown, RefreshCw, FileText, Settings, Layers, ChevronRight } from 'lucide-svelte';
+  import { LayoutDashboard, BookOpen, FolderOpen, Plus, LibraryBig, PanelLeft, PanelRight, Save, FileDown, RefreshCw, FileText, Layers, ChevronRight } from 'lucide-svelte';
   import SourceEditor from './components/SourceEditor.svelte';
   import PdfViewer from './components/PdfViewer.svelte';
   import { onMount } from 'svelte';
@@ -59,7 +59,7 @@
   let preset = $state('');
   let newTitle = $state('');
   let newAuthor = $state('');
-  let newTemplate = $state('blackbox');
+  let newTemplate = $state('starter');
   let pageSize = $state('letter');
 
   function adopt(result: Loaded) {
@@ -200,7 +200,7 @@
 </script>
 
 <header class="topbar">
-  <div class="brand"><img class="brand-logo" src="/images/blackbox-publisher-logo.png" alt="BlackBox Publisher"></div>
+  <div class="brand"><strong class="brand-word">Cindrix Imprint</strong></div>
   <nav class="main-nav" aria-label="Main navigation">
     <button class:active={view==='dashboard'} onclick={()=>view='dashboard'}><LayoutDashboard size={17}/> Dashboard</button>
     <button class:active={view==='workspace'} onclick={()=>view='workspace'}><BookOpen size={17}/> Workspace</button>
@@ -211,16 +211,16 @@
 {#if creating}
   <section class="new-book" aria-label="Create book">
     <form onsubmit={(event) => { event.preventDefault(); void (collectionMode ? createCollection() : createBook()); }}>
-      <h2>{collectionMode ? 'New Blackbox Protocol collection' : 'New book'}</h2>
+      <h2>{collectionMode ? 'New sample series' : 'New book'}</h2>
       {#if collectionMode}
-        <p>Creates all 12 publication packages in a new blackbox-protocol folder.</p>
+        <p>Creates 12 sample publication packages in a new sample-series folder. Replace the titles after creation.</p>
         <ul>{#each publicationTitles as name}<li>{name}</li>{/each}</ul>
       {:else}
-        <label>Publication preset<select bind:value={preset} onchange={() => { if(preset) {newTitle=preset;newTemplate='blackbox';} }} disabled={busy}><option value="">Custom book</option>{#each publicationTitles as name}<option value={name}>{name}</option>{/each}</select></label>
+        <label>Publication preset<select bind:value={preset} onchange={() => { if(preset) {newTitle=preset;newTemplate='starter';} }} disabled={busy}><option value="">Custom book</option>{#each publicationTitles as name}<option value={name}>{name}</option>{/each}</select></label>
         <label>Book title<input required maxlength="160" bind:value={newTitle} disabled={busy}></label>
       {/if}
       <label>Author<input bind:value={newAuthor} disabled={busy}></label>
-      {#if !collectionMode}<label>Template<select bind:value={newTemplate} disabled={busy}><option value="blackbox">BlackBox Protocol (starter)</option><option value="blank">Blank</option></select></label>{/if}
+      {#if !collectionMode}<label>Template<select bind:value={newTemplate} disabled={busy}><option value="starter">Starter</option><option value="blank">Blank</option></select></label>{/if}
       <label>Page size<select bind:value={pageSize} disabled={busy}><option value="letter">US Letter</option><option value="a4">A4</option></select></label>
       <p>Choose a parent folder. A new book folder will be created inside it.</p>
       <div class="toolbar"><button type="submit" disabled={busy || (!collectionMode && !newTitle.trim())}>Choose folder &amp; create</button><button type="button" disabled={busy} onclick={() => creating = false}>Cancel</button></div>
@@ -236,14 +236,14 @@
       <p class="lede">Create, organize and produce your books from one place.</p>
       <div class="action-grid">
         <button disabled={busy} onclick={()=>{collectionMode=false;creating=true;}}><Plus size={26}/><strong>New book</strong><span>Start a publication from a template</span></button>
-        <button disabled={busy} onclick={()=>{collectionMode=true;creating=true;}}><LibraryBig size={26}/><strong>New collection</strong><span>Create the twelve Blackbox publications</span></button>
+        <button disabled={busy} onclick={()=>{collectionMode=true;creating=true;}}><LibraryBig size={26}/><strong>New collection</strong><span>Create a sample series of 12 books</span></button>
         <button disabled={busy} onclick={openBook}><FolderOpen size={26}/><strong>Open book</strong><span>Continue an existing book package</span></button>
         <button disabled={busy} onclick={()=>chooseLibrary()}><BookOpen size={26}/><strong>Open library</strong><span>Browse your publication collection</span></button>
       </div>
       <div class="dashboard-heading"><h2>Publication library</h2>{#if library}<button disabled={busy} onclick={()=>chooseLibrary(true)}><RefreshCw size={15}/> Refresh</button>{/if}</div>
       {#if library}
         <p class="muted">{library.root}</p>
-        <div class="book-grid">{#each library.books as entry (entry.root)}<button disabled={busy} onclick={()=>switchBook(entry.root)}><div class="book-cover"><BookOpen size={30}/><span>BLACKBOX PUBLISHER</span></div><strong>{entry.title}</strong><span>Book package <ChevronRight size={14}/></span></button>{/each}</div>
+        <div class="book-grid">{#each library.books as entry (entry.root)}<button disabled={busy} onclick={()=>switchBook(entry.root)}><div class="book-cover"><BookOpen size={30}/><span>CINDRIX IMPRINT</span></div><strong>{entry.title}</strong><span>Book package <ChevronRight size={14}/></span></button>{/each}</div>
         {#each library.warnings as warning}<p class="muted">{warning}</p>{/each}
       {:else}<div class="empty-library"><LibraryBig size={30}/><p>Open a library to display your books here.</p><button onclick={()=>view='workspace'}>Explore sample workspace</button></div>{/if}
     </div>
@@ -326,7 +326,7 @@
       {#if pdfData}
         {#key pdfData}<PdfViewer data={pdfData}/>{/key}
       {:else}
-        <div class="preview-empty"><div class="paper"><span>BLACKBOX</span><strong>PUBLICATION<br>PREVIEW</strong><hr><p>Open a generated PDF to inspect its pages.</p></div><p>{engineStatus}</p></div>
+        <div class="preview-empty"><div class="paper"><span>IMPRINT</span><strong>PUBLICATION<br>PREVIEW</strong><hr><p>Open a generated PDF to inspect its pages.</p></div><p>{engineStatus}</p></div>
       {/if}
     </aside>
   {/if}

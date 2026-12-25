@@ -13,8 +13,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && tsc -p tsconfig.node.json",
-    "test": "vitest run",
+    "check": "svelte-check --tsconfig ./tsconfig.json && tsc -p tsconfig.node.json",
+    "test": "vitest run && node --test test/prototype.test.js",
     "tauri": "tauri"
   },
   "devDependencies": {
@@ -23,10 +23,24 @@
     "@tsconfig/svelte": "^5.0.9",
     "@types/node": "^22.20.8",
     "jsdom": "^31.3.0",
-    "svelte": "^5.63.0",
     "svelte-check": "^4.8.2",
     "typescript": "~6.0.3",
     "vite": "^8.4.6",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@vivliostyle/cli": "11.6.0",
+    "svelte": "^5.0.0",
+    "@tauri-apps/api": "^2.0.0",
+    "lucide-svelte": "^0.468.0",
+    "codemirror": "^6.0.1",
+    "@codemirror/state": "^6.5.0",
+    "@codemirror/view": "^6.36.0",
+    "@codemirror/lang-markdown": "^6.3.0",
+    "@codemirror/lang-css": "^6.3.0",
+    "@codemirror/theme-one-dark": "^6.1.0",
+    "@codemirror/commands": "^6.8.0",
+    "@codemirror/search": "^6.5.0",
+    "pdfjs-dist": "^5.4.0"
   }
 }

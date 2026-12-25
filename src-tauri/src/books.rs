@@ -77,7 +77,7 @@ fn create_package(parent: &Path, title: &str, author: &str, template: &str, page
     if id.is_empty() || id.len() > 100 { return Err("Title must produce a folder name of 1–100 ASCII characters".into()); }
     let stylesheet = match template {
         "blank" => include_str!("../../templates/blank.css"),
-        "blackbox" => include_str!("../../templates/blackbox.css"),
+        "starter" => include_str!("../../templates/starter.css"),
         _ => return Err("Unknown template".into()),
     };
     let size = match page_size { "letter" => "letter", "a4" => "A4", _ => return Err("Unknown page size".into()) };
@@ -207,16 +207,16 @@ pub fn open_library_book(root:String, book_root:String) -> Result<Loaded,String>
 pub struct CollectionResult { library: Library, created: Vec<String>, errors: Vec<String> }
 #[tauri::command]
 pub async fn create_collection(author:String,page_size:String) -> Result<Option<CollectionResult>,String> {
-    let titles:Vec<String>=serde_json::from_str(include_str!("../../templates/blackbox-publications.json")).map_err(|e| e.to_string())?;
-    let selected=rfd::AsyncFileDialog::new().set_title("Choose parent folder for Blackbox Protocol collection").pick_folder().await;
+    let titles:Vec<String>=serde_json::from_str(include_str!("../../templates/sample-series.json")).map_err(|e| e.to_string())?;
+    let selected=rfd::AsyncFileDialog::new().set_title("Choose parent folder for the sample series").pick_folder().await;
     let Some(folder)=selected else {return Ok(None)};
     let parent=folder.path().canonicalize().map_err(|e| e.to_string())?;
-    let root=parent.join("blackbox-protocol");
+    let root=parent.join("sample-series");
     fs::create_dir(&root).map_err(|e| format!("Collection folder must not already exist: {e}"))?;
     let mut created=Vec::new();
     let mut errors=Vec::new();
     for title in titles {
-        match create_package(&root,&title,&author,"blackbox",&page_size) {
+        match create_package(&root,&title,&author,"starter",&page_size) {
             Ok(_) => created.push(title),
             Err(e) => errors.push(format!("{title}: {e}")),
         }
@@ -247,7 +247,7 @@ pub async fn render_book(root:String, expected:String, section:Option<usize>, ex
         let output=cmd.output().map_err(|e|format!("Cannot start Node.js renderer: {e}"))?;
         if !output.status.success() {
             let diagnostic=format!("Renderer exit {}\nSTDOUT:\n{}\nSTDERR:\n{}",output.status,String::from_utf8_lossy(&output.stdout),String::from_utf8_lossy(&output.stderr));
-            let log=std::env::temp_dir().join("blackbox-publisher-render-error.log");
+            let log=std::env::temp_dir().join("cindrix-imprint-render-error.log");
             let _=fs::write(&log,&diagnostic);
             return Err(format!("{}\nDiagnostic log: {}",diagnostic.chars().take(6000).collect::<String>(),log.display()));
         }
@@ -315,11 +315,11 @@ mod tests {
         assert_eq!(second.warnings.len(),1);
     }
     #[test] fn publication_preset_has_twelve_unique_packages() {
-        let titles:Vec<String>=serde_json::from_str(include_str!("../../templates/blackbox-publications.json")).unwrap();
+        let titles:Vec<String>=serde_json::from_str(include_str!("../../templates/sample-series.json")).unwrap();
         assert_eq!(titles.len(),12);
         assert!(titles.contains(&"Player Handbook".to_string()));
         let dir=tempfile::tempdir().unwrap();
-        for title in titles {create_package(dir.path(),&title,"Author","blackbox","letter").unwrap();}
+        for title in titles {create_package(dir.path(),&title,"Author","starter","letter").unwrap();}
         assert_eq!(scan_library(dir.path()).unwrap().books.len(),12);
     }
     #[test] fn rejects_traversal() {

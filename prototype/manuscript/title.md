@@ -1,6 +1,6 @@
 <div class="title-page">
 
-# BLACKBOX PROTOCOL
+# CINDRIX IMPRINT
 
 Publishing proof of concept
 
