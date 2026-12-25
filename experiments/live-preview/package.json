@@ -1,0 +1,14 @@
+{
+  "name": "imprint-live-preview-poc",
+  "private": true,
+  "type": "module",
+  "description": "THROWAWAY proof of concept: live paginated preview with Paged.js vs Vivliostyle core. Not part of the app.",
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": {
+    "@vivliostyle/core": "2.47.2",
+    "marked": "^14.0.0",
+    "pagedjs": "0.5.0",
+    "svelte": "^5.0.0"
+  },
+  "devDependencies": { "esbuild": "^0.24.0", "esbuild-svelte": "^0.9.0" }
+}
