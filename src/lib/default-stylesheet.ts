@@ -77,6 +77,18 @@ pre code { background: none; padding: 0; }
 .block.statblock { border-top: 2.5pt solid var(--accent); border-bottom: 2.5pt solid var(--accent); background: var(--paper-tint); padding: 6pt 9pt; font-family: var(--heading-font); font-size: 9.5pt; break-inside: avoid; }
 .block.statblock h1, .block.statblock h2, .block.statblock h3, .block.statblock h4 { border: 0; margin: 0 0 2pt; font-size: 13pt; }
 .block.statblock table { margin: 4pt 0; font-size: 9pt; } .block.statblock th, .block.statblock td { border-width: 0 0 0.5pt; border-color: var(--rule); background: none; color: var(--ink); }
+.underline { text-decoration: underline; }
+.align-left { text-align: left; } .align-center { text-align: center; } .align-right { text-align: right; } .align-justify { text-align: justify; }
+.imprint-fig { margin-top: 0; margin-bottom: 0; } .imprint-fig img { max-width: 100%; }
+.imprint-fig figcaption { font: italic 8.5pt var(--heading-font); color: var(--muted); text-align: center; margin: 2pt 0 0; }
+/* Table Format controls wrap a table in {{table-wrap,flags ... }}; each flag below changes only that table. */
+.table-norepeat thead { display: table-row-group; }
+.table-noborder th, .table-noborder td { border-color: transparent; }
+.table-nostripe tbody tr:nth-child(even) td { background: none; }
+.table-head-plain thead th { background: none; color: var(--ink); border-bottom: 1.5pt solid var(--accent); }
+.table-valign-middle th, .table-valign-middle td { vertical-align: middle; } .table-valign-bottom th, .table-valign-bottom td { vertical-align: bottom; }
+.table-pad-tight th, .table-pad-tight td { padding: 1pt 3pt; } .table-pad-roomy th, .table-pad-roomy td { padding: 7pt 9pt; }
+td > .cellbg { display: block; margin: -3pt -5pt; padding: 3pt 5pt; }
 .block.statblock thead th { font-weight: 700; color: var(--accent); }
 
 /* Generic styled blocks and spans: {{highlight text}}, {{box ...}}, {{accent text}} */

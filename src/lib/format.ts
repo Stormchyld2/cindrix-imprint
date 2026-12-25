@@ -60,3 +60,42 @@ export function toggleBullets(text: string, from: number, to: number): Edit | nu
   const insert = lines.map((l) => (!l.trim() ? l : allBullets ? l.replace(/^(\s*)[-*+]\s+/, '$1') : `- ${l.replace(/^(\s*)(?:[-*+]|\d+[.)])\s+/, '$1')}`)).join('\n');
   return { from: a, to: b, insert, anchor: a, head: a + insert.length };
 }
+
+/** Toggles a numbered list (1. 2. 3.) on the selected lines; bullets are replaced, never stacked. */
+export function toggleNumbers(text: string, from: number, to: number): Edit | null {
+  const a = lineStart(text, from), b = lineEnd(text, to > from && text[to - 1] === '\n' ? to - 1 : to);
+  const lines = text.slice(a, b).split('\n'), content = lines.filter((l) => l.trim());
+  if (!content.length) return { from: a, to: b, insert: '1. ', anchor: a + 3, head: a + 3 };
+  const all = content.every((l) => /^\s*\d+[.)]\s+/.test(l));
+  let n = 0;
+  const insert = lines.map((l) => (!l.trim() ? l : all ? l.replace(/^(\s*)\d+[.)]\s+/, '$1') : `${++n}. ${l.replace(/^(\s*)(?:[-*+]|\d+[.)])\s+/, '$1')}`)).join('\n');
+  return { from: a, to: b, insert, anchor: a, head: a + insert.length };
+}
+/** Indents (or outdents) the selected lines by two spaces, which nests list items. */
+export function indentLines(text: string, from: number, to: number, outdent = false): Edit | null {
+  const a = lineStart(text, from), b = lineEnd(text, to > from && text[to - 1] === '\n' ? to - 1 : to);
+  const lines = text.slice(a, b).split('\n');
+  const insert = lines.map((l) => (!l.trim() ? l : outdent ? l.replace(/^ {1,2}/, '') : `  ${l}`)).join('\n');
+  if (insert === text.slice(a, b)) return null;
+  return { from: a, to: b, insert, anchor: a, head: a + insert.length };
+}
+/** Toggles ~~strikethrough~~ around the selection or word (never doubled). */
+export function toggleStrike(text: string, from: number, to: number): Edit {
+  let a = from, b = to;
+  if (a === b) { while (a > 0 && isWord(text[a - 1])) a--; while (b < text.length && isWord(text[b])) b++; }
+  if (a === b) return { from, to, insert: '~~~~', anchor: from + 2, head: from + 2 };
+  const inner = /^~~([\s\S]+)~~$/.exec(text.slice(a, b));
+  if (inner) return { from: a, to: b, insert: inner[1], anchor: a, head: a + inner[1].length };
+  if (text.slice(a - 2, a) === '~~' && text.slice(b, b + 2) === '~~') return { from: a - 2, to: b + 2, insert: text.slice(a, b), anchor: a - 2, head: b - 2 };
+  return { from: a, to: b, insert: `~~${text.slice(a, b)}~~`, anchor: a + 2, head: b + 2 };
+}
+/** Toggles underline as an Imprint styled span, {{underline text}} (Markdown itself has no underline). */
+export function toggleUnderline(text: string, from: number, to: number): Edit {
+  let a = from, b = to;
+  if (a === b) { while (a > 0 && isWord(text[a - 1])) a--; while (b < text.length && isWord(text[b])) b++; }
+  if (a === b) return { from, to, insert: '{{underline text}}', anchor: from + 12, head: from + 16 };
+  const sel = text.slice(a, b), whole = /^\{\{underline ([\s\S]+)\}\}$/.exec(sel);
+  if (whole) return { from: a, to: b, insert: whole[1], anchor: a, head: a + whole[1].length };
+  if (text.slice(a - 12, a) === '{{underline ' && text.slice(b, b + 2) === '}}') return { from: a - 12, to: b + 2, insert: sel, anchor: a - 12, head: a - 12 + sel.length };
+  return { from: a, to: b, insert: `{{underline ${sel}}}`, anchor: a + 12, head: b + 12 };
+}

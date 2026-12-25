@@ -131,13 +131,14 @@ handlesEl.addEventListener('pointerdown', (e) => {
   const h = (e.target as HTMLElement).closest('.handle') as HTMLElement | null;
   if (!h || !selected) return;
   e.preventDefault(); h.setPointerCapture(e.pointerId);
-  const img = selected, start = img.getBoundingClientRect().width, x0 = e.clientX, west = h.dataset.corner![1] === 'w';
-  const base = (img.parentElement as HTMLElement).getBoundingClientRect().width;
-  let width = Number.parseFloat(img.style.width) || 100;
+  const img = selected, box = (img.closest('figure.imprint-fig') as HTMLElement | null) ?? img; // with a caption the figure carries the size
+  const start = box.getBoundingClientRect().width, x0 = e.clientX, west = h.dataset.corner![1] === 'w';
+  const base = (box.parentElement as HTMLElement).getBoundingClientRect().width;
+  let width = Number.parseFloat(box.style.width) || 100;
   const move = (ev: PointerEvent) => {
     const w = start + (west ? x0 - ev.clientX : ev.clientX - x0);
     width = Math.max(5, Math.min(100, Math.round((w / base) * 100)));
-    img.style.width = `${width}%`; drawHandles();
+    box.style.width = `${width}%`; drawHandles();
   };
   const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); const s = selOf(img); if (s) post({ job: JOB, type: 'resize', sel: s, width }); };
   window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);

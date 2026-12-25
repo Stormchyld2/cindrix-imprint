@@ -7,7 +7,9 @@ describe('layout settings', () => {
   it('falls back to safe defaults for missing or invalid values', () => {
     expect(parseLayout(undefined)).toEqual(DEFAULT_LAYOUT);
     expect(parseLayout({ columns: 7, columnGap: 'url(x)', chapterStart: 'weird' })).toEqual(DEFAULT_LAYOUT);
-    expect(parseLayout({ columns: 2, columnGap: '0.4in', columnRule: true, chapterStart: 'continuous' })).toEqual({ columns: 2, columnGap: '0.4in', columnRule: true, chapterStart: 'continuous' });
+    expect(parseLayout({ columns: 2, columnGap: '0.4in', columnRule: true, chapterStart: 'continuous' })).toEqual({ columns: 2, columnGap: '0.4in', columnRule: true, chapterStart: 'continuous', pageSize: '', margin: null });
+    expect(parseLayout({ pageSize: 'a5', margin: 0.5 })).toMatchObject({ pageSize: 'a5', margin: 0.5 });
+    expect(parseLayout({ pageSize: 'huge', margin: 9 })).toMatchObject({ pageSize: '', margin: null });
   });
   it('lets a document override the publication and keeps a title page full width', () => {
     const l = parseLayout({ columns: 2 });
@@ -64,5 +66,15 @@ describe('built-in stylesheet', () => {
   it('covers headings, tables, lists, page numbers and the title page', () => {
     for (const piece of ['h1,', 'h6 {', 'thead th', 'break-inside: avoid', '@bottom-center', '@page title', '.doc.type-title', 'ul, ol', 'blockquote', 'pre {']) expect(DEFAULT_STYLESHEET).toContain(piece);
     expect(DEFAULT_STYLESHEET).not.toMatch(/dungeon|d&d|armor class|challenge rating/i);
+  });
+});
+
+import { geometryCss } from '../src/lib/layout';
+describe('page geometry', () => {
+  it('emits nothing by default and an overriding @page rule, placed after the stylesheet, when set', () => {
+    expect(geometryCss(DEFAULT_LAYOUT)).toBe('');
+    const css = buildPreviewCss({ ...DEFAULT_LAYOUT, pageSize: 'a5', margin: 0.5 }, [], '@page{size:letter;margin:1in}');
+    expect(css.lastIndexOf('@page')).toBeGreaterThan(css.indexOf('size:letter'));
+    expect(css).toContain('size: 148mm 210mm'); expect(css).toContain('margin: 0.5in'); expect(css).toMatch(/--page-content-h: 7\.268in/);
   });
 });

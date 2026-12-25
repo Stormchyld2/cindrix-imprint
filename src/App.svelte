@@ -10,7 +10,7 @@
   import SourceEditor from './components/SourceEditor.svelte';
   import PdfViewer from './components/PdfViewer.svelte';
   import { renderDocument } from './lib/markdown-render';
-  import { parseAttrs, updateImageInLine, locateImage, type ImageAttrs } from './lib/image-attrs';
+  import { parseAttrs, updateImageInLine, locateImage, setImageAlt, setImagePath, IMAGE_RE, type ImageAttrs } from './lib/image-attrs';
   import { DEFAULT_STYLESHEET } from './lib/default-stylesheet';
   import { parseLayout, sectionClass, buildPreviewCss, type Layout, type SectionLayout } from './lib/layout';
   import { insertImage, moveImage, removeImage, imageMarkdown, blockEnd } from './lib/image-edit';
@@ -60,7 +60,7 @@
     if(index===-1) tab='CSS'; else {
       selected=index;tab='Markdown';
       // Show the start of this document in the pages (the preview keeps rendering the whole publication and is not re-rendered for this).
-      if(reveal) void tick().then(()=>{ if(view==='workspace'&&preview&&previewMode==='pages') void scheduler?.reveal({doc:index,line:1}); });
+      if(reveal) if(reveal) void tick().then(()=>{ if(view==='workspace'&&preview&&previewMode==='pages') void scheduler?.reveal({doc:index,line:1}); });
     }
   }
   function closeDocument(index:number) {
@@ -433,9 +433,13 @@
   let cssEditor = $state<SourceEditor | undefined>();
   const loadingImages = new Set<string>();
   const rootRelative = (p:string) => p.replace(/^(\.\.?\/)+/, '');
+  // Sample artwork for the bundled sample workspace (no book folder): lets the Artwork Library and the picture tools be tried and tested.
+  const svgArt = (a:string,b:string,label:string) => `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="600" height="400" fill="url(#g)"/><circle cx="300" cy="200" r="90" fill="none" stroke="#fff" stroke-width="10"/><path d="M0 400L220 250L360 340L600 160V400Z" fill="#fff" fill-opacity=".25"/><title>${label}</title></svg>`;
+  const SAMPLE_ART: Record<string,string> = { 'artwork/sample-banner.svg': svgArt('#3d5f80','#a9c1d9','Sample banner'), 'artwork/sample-badge.svg': svgArt('#7a5c1e','#e0c98a','Sample badge') };
   function resolveImage(path:string) {
     const key = rootRelative(path);
     if (imageUrls[key]) return imageUrls[key];
+    if (!root && SAMPLE_ART[key]) { imageUrls[key] = URL.createObjectURL(new Blob([SAMPLE_ART[key]], { type: 'image/svg+xml' })); return imageUrls[key]; }
     if (root && !loadingImages.has(key) && key.startsWith('artwork/')) {
       loadingImages.add(key);
       invoke<number[]>('read_artwork', { root, path: key }).then(bytes => {
@@ -446,7 +450,7 @@
     }
     return imageUrls[key] ?? '';
   }
-  async function loadArtwork() { artwork = root ? (await invoke<string[]>('list_artwork', { root }).catch(() => [])) ?? [] : []; }
+  async function loadArtwork() { artwork = root ? (await invoke<string[]>('list_artwork', { root }).catch(() => [])) ?? [] : Object.keys(SAMPLE_ART); }
   $effect(() => { void root; imageUrls = {}; loadingImages.clear(); void loadArtwork(); });
   function previewCss() { return buildPreviewCss(layout, sectionLayouts, stylesheet, baseCss + '\n'); }
   function bookBody() {
@@ -515,6 +519,44 @@
     if (!imageSel) return;
     if (editDoc(imageSel.doc, t => removeImage(t, imageSel!.line, imageSel!.index))) say('Image removed from the Markdown. The file in artwork/ is kept. Undo (Ctrl+Z) in the editor brings it back.', 'ok');
     imageSel = null;
+  }
+
+  // ---- Artwork Library: choose existing artwork or import new files, then insert / replace --------------------------------
+  let aLib = $state<null|{mode:'insert'|'replace'|'manage';doc:number;highlight?:string}>(null);
+  let aLibNote = $state('');
+  function openAL(doc:number, mode:'insert'|'replace'|'manage'='insert', highlight?:string) { aLib = { mode, doc, highlight }; aLibNote = ''; void loadArtwork(); }
+  async function alImport(files:File[]) {
+    if (!root) { aLibNote = 'Open or create a book to import artwork into its artwork/ folder. The sample workspace has two built-in sample pictures.'; return; }
+    const paths = await importImages(files); await loadArtwork();
+    aLibNote = paths.length ? `Imported ${paths.length} file${paths.length === 1 ? '' : 's'} into artwork/.` : 'Nothing was imported.';
+  }
+  async function alPick(path:string) {
+    const lib = aLib; if (!lib) return; aLib = null;
+    if (lib.mode === 'manage') return;
+    if (lib.mode === 'insert') {
+      const ed = editors[lib.doc]; if (!ed) return;
+      selectDocument(lib.doc, false); tab = 'Markdown'; await tick();
+      const attrs:ImageAttrs = { width: 60, align: 'center' };
+      const line = ed.insertAtCursor(imageMarkdown(path, attrs)); if (!line) return;
+      imageSel = { doc: lib.doc, line, index: 0, path, attrs };
+      if (scheduler) scheduler.pendingSelection = { doc: lib.doc, line, index: 0 };
+      say(`Inserted ${path.split('/').at(-1)} at the cursor. Drag it on the pages to move it; undo with Ctrl+Z.`, 'ok'); return;
+    }
+    if (!imageSel) return;
+    const found = imageLocation(imageSel); if (!found) { say('Could not find that image in the Markdown any more.', 'warn'); return; }
+    found.ed.replaceLine(found.line, setImagePath(found.text, found.nth, path));
+    imageSel = { ...imageSel, path }; say(`Replaced the artwork with ${path.split('/').at(-1)}; size and formatting were kept.`, 'ok');
+  }
+  function flipToggle(cur:ImageAttrs['flip'],axis:'h'|'v'):ImageAttrs['flip'] { const h=(cur??'').includes('h')!==(axis==='h'), v=(cur??'').includes('v')!==(axis==='v'); return h&&v?'hv':h?'h':v?'v':undefined; }
+  function imageAlt() { if (!imageSel) return ''; const f = imageLocation(imageSel); if (!f) return ''; let i = -1, alt = ''; f.text.replace(IMAGE_RE, (m, a: string) => { i++; if (i === f.nth) alt = a; return m; }); return alt; }
+  function changeAlt(alt:string) { if (!imageSel) return; const f = imageLocation(imageSel); if (f) f.ed.replaceLine(f.line, setImageAlt(f.text, f.nth, alt)); }
+  /** Selecting a picture's line in the editor also selects the picture, so its Picture Format tools appear. */
+  function cursorImage(doc:number, line:number) {
+    const ed = editors[doc]; const text = ed?.lineText(line); if (!ed || !text || !/!\[[^\]]*\]\([^)\s]+\)/.test(text)) return;
+    let start = line; while (start > 1 && (ed.lineText(start - 1) ?? '').trim() !== '') start--;
+    let index = 0; for (let l = start; l < line; l++) index += [...(ed.lineText(l) ?? '').matchAll(IMAGE_RE)].length;
+    const m = [...text.matchAll(IMAGE_RE)][0]; if (!m) return;
+    imageSel = { doc, line: start, index, path: m[2], attrs: parseAttrs(m[3] ?? '') };
   }
   // Double-click a paragraph on the page to edit its Markdown right there; every keystroke goes into the editor text.
   let blockEdit = $state<null|{doc:number;line:number;text:string}>(null);
@@ -779,7 +821,7 @@
     {#key session}
       {#each book.sections as section,index (section.path)}
         <div class="editor-slot" hidden={tab!=='Markdown'||selected!==index}>
-          <SourceEditor bind:this={editors[index]} mode="Markdown" value={drafts[index]} disabled={false} restore={docStates[section.path]} onstate={st=>{docStates[section.path]=st;scheduleWorkspaceSave();}} onchange={value=>drafts[index]=value} oncursor={line=>{if(selected===index&&tab==='Markdown')cursorMoved(index,line);}} {importImages}/>
+          <SourceEditor bind:this={editors[index]} mode="Markdown" value={drafts[index]} disabled={false} restore={docStates[section.path]} onstate={st=>{docStates[section.path]=st;scheduleWorkspaceSave();}} onchange={value=>drafts[index]=value} oncursor={line=>{if(selected===index&&tab==='Markdown'){cursorMoved(index,line);cursorImage(index,line);}}} {importImages} {layout} sectionColumns={sectionLayouts[index]?.columns ?? null} onlayout={p=>void setLayout(p)} onsection={c=>void setSectionLayout(index,c,sectionLayouts[index]?.start ?? 'default')} onartwork={()=>openAL(index,'insert')}/>
         </div>
       {/each}
       <div class="editor-slot" hidden={tab!=='CSS'}><SourceEditor bind:this={cssEditor} mode="CSS" value={stylesheet} disabled={false} restore={docStates['book.css']} onstate={st=>{docStates['book.css']=st;scheduleWorkspaceSave();}} onchange={value=>stylesheet=value}/></div>
@@ -804,8 +846,8 @@
           </select></label>
         </div>
         {#if imageSel}
-          <div class="image-tools" role="group" aria-label="Image tools">
-            <strong title={imageSel.path}>{imageSel.path.split('/').at(-1)}</strong>
+          <div class="image-tools" role="group" aria-label="Picture Format">
+            <strong title={imageSel.path}>Picture Format: {imageSel.path.split('/').at(-1)}</strong>
             <label>Width <input type="range" min="10" max="100" step="5" value={imageSel.attrs.width ?? 100} oninput={(e)=>changeImage(a=>({...a,width:Number(e.currentTarget.value)}))}> {imageSel.attrs.width ?? 100}%</label>
             <span class="toolbar">
               {#each ['left','center','right','none'] as al}<button class="icon-btn" class:active={(imageSel.attrs.align ?? 'none')===al} title={`Align ${al}`} aria-label={`Align ${al}`} onclick={()=>changeImage(a=>({...a,align:al as ImageAttrs['align']}))}>{al==='left'?'⟸':al==='right'?'⟹':al==='center'?'⟺':'∅'}</button>{/each}
@@ -818,7 +860,21 @@
             <span class="toolbar crop">Crop %
               {#each ['top','right','bottom','left'] as side, k}<label>{side[0].toUpperCase()}<input type="number" min="0" max="80" value={(imageSel.attrs.crop??[0,0,0,0])[k]} onchange={(e)=>changeImage(a=>{const c=[...(a.crop??[0,0,0,0])] as [number,number,number,number];c[k]=Math.max(0,Math.min(80,Number(e.currentTarget.value)||0));return {...a,crop:c};})}></label>{/each}
             </span>
-            <button onclick={()=>changeImage(()=>({}))}>Reset</button><button class="danger" onclick={removeSelected} title="Remove from the Markdown (the file stays in artwork/)">Remove</button><button onclick={()=>imageSel=null}>Close</button>
+            <label>Placement <select aria-label="Picture placement" value={imageSel.attrs.span ?? 'column'} onchange={(e)=>changeImage(a=>({...a,span:e.currentTarget.value==='column'?undefined:e.currentTarget.value as 'all'|'page'}))}><option value="column">In column</option><option value="all">Full width</option><option value="page">Full page</option></select></label>
+            <span class="toolbar">
+              <button class="icon-btn" class:active={(imageSel.attrs.flip??'').includes('h')} title="Flip horizontally" aria-label="Flip horizontal" onclick={()=>changeImage(a=>({...a,flip:flipToggle(a.flip,'h')}))}>⇋</button>
+              <button class="icon-btn" class:active={(imageSel.attrs.flip??'').includes('v')} title="Flip vertically" aria-label="Flip vertical" onclick={()=>changeImage(a=>({...a,flip:flipToggle(a.flip,'v')}))}>⇅</button>
+              <label class="check"><input type="checkbox" aria-label="Picture border" checked={!!imageSel.attrs.border} onchange={(e)=>changeImage(a=>({...a,border:e.currentTarget.checked?[a.border?.[0]??2,a.border?.[1]??'#3d5f80']:undefined}))}> Border</label>
+              {#if imageSel.attrs.border}<input type="number" aria-label="Border thickness" min="1" max="20" style="width:52px" value={imageSel.attrs.border[0]} onchange={(e)=>changeImage(a=>({...a,border:[Math.max(1,Math.min(20,Number(e.currentTarget.value)||1)),a.border?.[1]??'#3d5f80']}))}><input type="color" aria-label="Border colour" value={imageSel.attrs.border[1].length===7?imageSel.attrs.border[1]:'#3d5f80'} onchange={(e)=>changeImage(a=>({...a,border:[a.border?.[0]??2,e.currentTarget.value]}))}>{/if}
+              <label class="check"><input type="checkbox" aria-label="Rounded corners" checked={!!imageSel.attrs.radius} onchange={(e)=>changeImage(a=>({...a,radius:e.currentTarget.checked?10:undefined}))}> Rounded</label>
+            </span>
+            <label>Caption <input type="text" aria-label="Caption" size="16" value={imageSel.attrs.caption ?? ''} onchange={(e)=>changeImage(a=>({...a,caption:e.currentTarget.value.trim()||undefined}))}></label>
+            <label>Alt text <input type="text" aria-label="Alternative text" size="16" value={imageAlt()} onchange={(e)=>changeAlt(e.currentTarget.value)}></label>
+            <button title="Choose different artwork; size and formatting are kept" aria-label="Replace artwork" onclick={()=>openAL(imageSel!.doc,'replace',imageSel!.path)}>Replace…</button>
+            <button title="Show this file in the Artwork Library" aria-label="Locate in Artwork Library" onclick={()=>openAL(imageSel!.doc,'manage',imageSel!.path)}>Locate</button>
+            <button title="Back to the proportional full-column size" aria-label="Reset size" onclick={()=>changeImage(a=>({...a,width:undefined}))}>Reset size</button>
+            <span class="muted" title="Height follows the width so the picture is never distorted">Aspect ratio locked</span>
+            <button title="Remove every format setting" aria-label="Reset formatting" onclick={()=>changeImage(()=>({}))}>Reset</button><button class="danger" onclick={removeSelected} title="Remove from the Markdown (the file stays in artwork/)">Remove</button><button onclick={()=>imageSel=null}>Close</button>
           </div>
         {/if}
         {#if blockEdit}
@@ -838,6 +894,20 @@
 
 </div>
 <div class="app-status {messageKind}" role="status"><span>{renderStatus==='Rendering'?'Rendering…':busy?'Working…':saving?'Saving…':dirty?'Unsaved changes':'Ready'}</span><span class="msg">{message}</span></div>
+{#if aLib}
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div class="modal-backdrop" role="presentation" onkeydown={(e)=>{if(e.key==='Escape')aLib=null;}}>
+    <div class="modal library" role="dialog" aria-modal="true" aria-labelledby="lib-title">
+      <h2 id="lib-title">Artwork Library{aLib.mode==='insert'?' - choose artwork to insert':aLib.mode==='replace'?' - choose replacement artwork':''}</h2>
+      <p class="muted">{aLib.mode==='manage'?"The files in this publication's artwork/ folder. Removing a picture from a page never deletes its file.":'Pick a picture, or import new files into artwork/.'}</p>
+      {#if !artwork.length}<p class="muted">No artwork yet.</p>{/if}
+      <div class="art-grid library-grid">{#each artwork as path (path)}{@const url=resolveImage(path)}
+        <button class="art lib-item" class:highlight={aLib.highlight===path} data-path={path} title={path} onclick={()=>void alPick(path)}>{#if url}<img src={url} alt={path.split('/').at(-1)}>{/if}<span>{path.split('/').at(-1)}</span></button>{/each}</div>
+      {#if aLibNote}<p class="muted" role="status">{aLibNote}</p>{/if}
+      <div class="toolbar"><label class="file-btn">Import images…<input type="file" accept="image/*" multiple aria-label="Import images" onchange={(e)=>{void alImport([...(e.currentTarget.files??[])]);e.currentTarget.value='';}}></label><span class="spacer"></span><button onclick={()=>aLib=null}>{aLib.mode==='manage'?'Close':'Cancel'}</button></div>
+    </div>
+  </div>
+{/if}
 {#if dialog}
   <div class="modal-backdrop" role="presentation" onkeydown={(e)=>{if(e.key==='Escape')dialog=null;}}>
     <form class="modal" role="dialog" aria-modal="true" aria-label={dialog.mode==='rename'?'Rename':'Add'} onsubmit={(e)=>{e.preventDefault();void submitDialog();}}>
