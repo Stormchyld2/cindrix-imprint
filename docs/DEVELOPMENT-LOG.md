@@ -83,3 +83,7 @@ Defects, causes, fixes and evidence: `docs/DEVELOPMENT-REGISTER.md`, section "Wi
 
 ## 2026-12-25 — Owner-authorized preview lifecycle and viewport repair
 Windows owner evidence at d3ade64: styled pages render but are horizontally clipped; hiding/reopening Pages or switching PDF tabs leaves a blank pane. Source review found scheduler retaining a detached host. Rebind scheduler to host lifetime; cancel disposed jobs and bound message waits; use Homebrewery-inspired CSS zoom on derived pages, fit width/page and explicit zoom; isolate viewport from body column geometry; hide vertical scrollbar in iframe; remove unavailable sample PDF test button (Open PDF retained). Homebrewery reference: naturalcrit/homebrewery eafaba4 client/homebrew/brewRenderer/brewRenderer.jsx and .less; Obsidian public API lifecycle only, no proprietary code reused. Native verification remains outstanding; no claim of Windows acceptance. Existing native CDP attachment failure not repaired in this checkpoint.
+
+
+## 2026-12-25 — Native validation gate
+Owner requires successful native validation before another test build. Fixed-port CDP attachment repeatedly failed; root cause not established. Try isolated WebView2 profile and dynamic port discovery, add native fit/zoom/remount checks and failure diagnostics. Portable artifact only on successful validation. Explicit round name independent of PR title. No Vivliostyle cleanup. Execution pending.

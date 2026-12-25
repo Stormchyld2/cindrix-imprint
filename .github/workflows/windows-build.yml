@@ -1,5 +1,5 @@
 name: Cindrix Imprint — Windows Build & Validation
-run-name: "${{ github.event_name == 'pull_request' && github.event.pull_request.title || 'Manual Windows build' }} — ${{ inputs.package || 'portable' }}"
+run-name: "Imprint — Preview Lifecycle & Native Validation — ${{ inputs.package || 'portable' }}"
 # Imprint's single CI workflow. It type-checks and tests the frontend, runs the Rust tests, builds the Tauri app for
 # Windows and packages it. Manual runs choose the package type; Portable is the default.
 #   portable  : ZIP with the application executable, notices and a README (no installer)
@@ -74,10 +74,9 @@ jobs:
           Copy-Item out/notices "$dir/licenses" -Recurse
           Copy-Item docs/inherited/blackbox-publisher-a931f3e/docs/THIRD-PARTY-LICENSES.md "$dir/licenses/INHERITED-THIRD-PARTY-LICENSES.md"
           Copy-Item docs/third-party/* "$dir/licenses/"
-          @("Cindrix Imprint portable build", "DEVELOPMENT BUILD: live preview and PDF export are unavailable. Extract the downloaded artifact once, then run cindrix-imprint.exe.", "Commit: $env:GITHUB_SHA", "Built: $((Get-Date).ToUniversalTime().ToString('o'))", "Package option: $env:PACKAGE") | Set-Content "$dir/BUILD-INFO.txt"
+          @("Cindrix Imprint portable build", "DEVELOPMENT BUILD: live preview included; PDF export unavailable. Extract the downloaded artifact once, then run cindrix-imprint.exe.", "Commit: $env:GITHUB_SHA", "Built: $((Get-Date).ToUniversalTime().ToString('o'))", "Package option: $env:PACKAGE") | Set-Content "$dir/BUILD-INFO.txt"
       - name: Launch check and native preview check (real app, real WebView2)
         id: native
-        continue-on-error: true
         if: env.PACKAGE != 'installer'
         shell: pwsh
         run: |
@@ -89,7 +88,9 @@ jobs:
           Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class W{[DllImport("user32.dll")]public static extern bool IsZoomed(IntPtr h);}'
           npm install --no-save --no-package-lock playwright-core@1.49.1
           # Let a script attach to the app's WebView2 over its remote-debugging port.
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP "imprint-webview-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=0 --remote-debugging-address=127.0.0.1'
+          New-Item -ItemType Directory -Force $env:WEBVIEW2_USER_DATA_FOLDER | Out-Null
           $p = Start-Process -FilePath (Join-Path $target 'cindrix-imprint.exe') -PassThru
           Start-Sleep -Seconds 8
           if ($p.HasExited) { throw "Application exited early with code $($p.ExitCode)" }
@@ -101,7 +102,10 @@ jobs:
           Copy-Item $report out/CindrixImprint-portable/NATIVE-CHECK.txt -ErrorAction SilentlyContinue
           Copy-Item ($report -replace '\.txt$','.png') out/CindrixImprint-portable/NATIVE-CHECK.png -ErrorAction SilentlyContinue
           Stop-Process -Id $p.Id -Force
-          if ($code -ne 0) { throw "Native preview check failed (exit $code)" }
+          if ($code -ne 0) {
+            Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedgewebview2|cindrix-imprint' } | Select-Object Name,ProcessId,CommandLine | Format-List
+            throw "Native preview check failed (exit $code)"
+          }
       - name: Collect installers
         if: env.PACKAGE != 'portable'
         shell: pwsh
@@ -122,13 +126,17 @@ jobs:
           $lines += "Not verified: use of the application, offline operation on a clean machine, WebView2 absence behaviour."
           $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+        if: ${{ success() }}
         with:
           name: cindrix-imprint-windows-${{ env.PACKAGE }}
           path: |
             out/CindrixImprint-portable
             out/installers
           if-no-files-found: error
-      - name: Fail the run if the native preview check failed
-        if: steps.native.outcome == 'failure'
-        run: exit 1
+      - name: Upload native failure diagnostics
+        if: ${{ failure() && steps.native.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-preview-failure-diagnostics
+          path: ${{ runner.temp }}/native-check.*
+          if-no-files-found: warn
