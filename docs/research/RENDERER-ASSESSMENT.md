@@ -24,8 +24,8 @@ Windows or WebView2; no Windows machine was available.
 
 ## 2. What I tested
 
-Fixture: 400 paragraphs (about 90 words each), 5 chapters with `break-before: page`, 40 `h2` headings, a
-90-row table with a repeating header, 3 floated 200 px circular PNGs using `shape-outside:url()`, US Letter,
+Fixture: 400 paragraphs (about 90 words each), 5 chapters with `break-before: page`, 50 `h2` headings, a
+90-row table with a repeating header, 9 floated 200 px circular PNGs using `shape-outside:url()`, US Letter,
 0.75 in margins, a page counter. Variant "b" inserts a 400-word paragraph near the start.
 Fixtures were served from a local HTTP server (`shape-outside` needs CORS-clean images). Throwaway, not committed.
 
