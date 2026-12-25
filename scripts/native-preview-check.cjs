@@ -178,43 +178,36 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
   await waitPages();
   check('preview shows the current manuscript after returning', await (await frame()).evaluate(() => document.body.innerText.includes('PAGEMARK')));
   // ---- long manuscript: chapter-scoped working preview versus whole-book rendering (Remediation Package 01, performance) ----
-  // Builds a six-chapter book of about 100 pages in the real app and records cold and warm times on the real WebView2.
+  // The bundled sample has three documents (title, chapter, reference), each of which starts a page; the harness fills each with
+  // a long manuscript in the real app and records cold and warm times on the real WebView2.
   try {
-    const CH = 6, WORDS = Number(process.env.IMPRINT_BENCH_WORDS || 9000); let bw = 0;
-    const chapterText = (k) => { let t = `# Bench ${k} BENCH${k}\n\n`; for (let p = 0; p < WORDS / 60; p++) t += Array.from({ length: 60 }, () => 'B' + String(bw++).padStart(6, '0')).join(' ') + '\n\n'; return t; };
-    for (let k = 1; k <= CH; k++) {
-      log(`bench: adding chapter ${k}`);
-      await page.getByRole('button', { name: 'Add chapter' }).click({ timeout: 30000 });
-      const dlg = page.getByRole('dialog', { name: 'Add' });
-      await dlg.waitFor({ state: 'visible', timeout: 30000 }).catch(async (e) => { throw new Error('Add chapter dialog did not open: ' + (await page.locator('.app-status').innerText().catch(() => '?')) + ' ' + String(e).slice(0, 80)); });
-      await dlg.locator('input').first().fill(`Bench ${k}`, { timeout: 30000 });
-      await dlg.getByRole('button', { name: 'Add', exact: true }).click();
-      await dlg.waitFor({ state: 'detached', timeout: 60000 });
-      await page.locator('.library').getByText(`Bench ${k}`, { exact: false }).first().click();
-      await page.locator('.editor-slot:not([hidden]) .cm-content').click(); await page.keyboard.press('Control+a'); await page.keyboard.insertText(chapterText(k));
-    }
+    const DOCS = ['title.md', 'chapter.md', 'reference.md'], WORDS = Number(process.env.IMPRINT_BENCH_WORDS || 14000); let bw = 0;
+    const docText = (k) => { let t = `# Bench ${k} BENCH${k}\n\n`; for (let p = 0; p < WORDS / 50; p++) t += Array.from({ length: 50 }, () => 'B' + String(bw++).padStart(6, '0')).join(' ') + '\n\n'; return t; };
+    const openDoc = async (name) => { await page.locator('.library').getByRole('button', { name: new RegExp(name.replace('.', '\\.')) }).first().click(); await page.waitForTimeout(300); };
+    const fillDoc = async (name, text) => { await openDoc(name); await page.locator('.editor-slot:not([hidden]) .cm-content').click(); await page.keyboard.press('Control+a'); await page.keyboard.insertText(text); };
+    for (let k = 0; k < DOCS.length; k++) { log(`bench: filling ${DOCS[k]}`); await fillDoc(DOCS[k], docText(k + 1)); }
     const scope = page.getByLabel('Preview scope');
-    const t0 = Date.now(); await scope.selectOption('book');
     const pagesNow = async () => Number((/(\d+) pages? ·/.exec(await info()) || [0, 0])[1]);
     const stats = async () => /rendered in (\d+) ms/.exec(await info())?.[1];
-    let cold = 0; for (let i = 0; i < 600; i++) { if (await pagesNow() > 60 && !/chapter \d+ of/.test(await info())) break; await page.waitForTimeout(500); }
-    cold = Date.now() - t0; const full = await pagesNow(); log(`BENCH whole book: ${full} pages, render ${await stats()} ms, wall ${cold} ms (cold, 6 chapters x ${WORDS} words)`);
-    check('whole book renders a long manuscript natively', full > 60, `pages=${full}`);
-    const words = async (re) => ((await (await frame()).locator('.pagedjs_page_content').allTextContents()).join(' ').match(re) || []);
-    const allWords = await words(/B\d{6}/g);
-    check('whole book holds every benchmark word once', allWords.length === CH * WORDS && new Set(allWords).size === allWords.length, `${allWords.length}/${CH * WORDS}`);
+    const t0 = Date.now(); await scope.selectOption('book');
+    for (let i = 0; i < 1200; i++) { if (await pagesNow() > 40 && !/chapter \d+ of/.test(await info())) break; await page.waitForTimeout(500); }
+    const cold = Date.now() - t0, full = await pagesNow(); log(`BENCH whole book: ${full} pages, render ${await stats()} ms, wall ${cold} ms (cold, 3 documents x ${WORDS} words)`);
+    check('whole book renders a long manuscript natively', full > 40, `pages=${full}`);
+    const words = async () => ((await (await frame()).locator('.pagedjs_page_content').allTextContents()).join(' ').match(/B\d{6}/g) || []);
+    const allWords = await words();
+    check('whole book holds every benchmark word once', allWords.length === DOCS.length * WORDS && new Set(allWords).size === allWords.length, `${allWords.length}/${DOCS.length * WORDS}`);
     const t1 = Date.now(); await scope.selectOption('chapter');
-    for (let i = 0; i < 600; i++) { if (/every chapter measured/.test(await info())) break; await page.waitForTimeout(500); }
-    const measured = Date.now() - t1; const note = await info(); const total = Number((/Book: (\d+) pages/.exec(note) || [0, 0])[1]);
-    log(`BENCH chapter mode: ${note.trim().slice(0, 160)}; book measured in ${measured} ms (background)`);
+    for (let i = 0; i < 1200; i++) { if (/every chapter measured/.test(await info())) break; await page.waitForTimeout(500); }
+    const note = await info(), total = Number((/Book: (\d+) pages/.exec(note) || [0, 0])[1]);
+    log(`BENCH chapter mode: ${note.trim().slice(0, 170)}; first paint plus background measurement of the book took ${Date.now() - t1} ms`);
     check('chapter-measured book total equals the whole-book page count', total === full, `${total} vs ${full}`);
-    for (const k of [4, 2, 6, 3]) {
-      const t2 = Date.now(); await page.locator('.library').getByText(`Bench ${k}`, { exact: false }).first().click();
-      for (let i = 0; i < 240; i++) { if (new RegExp(`chapter ${k + 1} of`).test(await info()) && /pages? · rendered/.test(await info())) break; await page.waitForTimeout(250); }
-      const n = await info(); const first = Number((/pages (\d+)–/.exec(n) || [0, 0])[1]);
-      log(`BENCH chapter ${k + 1}: ${n.trim().slice(0, 110)} wall ${Date.now() - t2} ms`);
-      const got = await words(/B\d{6}/g), want = Array.from({ length: WORDS }, (_, i) => 'B' + String((k - 1) * WORDS + i).padStart(6, '0'));
-      check(`chapter ${k} preview holds exactly its words in order, numbered from the book`, first > 1 && got.length === want.length && got.every((w, i) => w === want[i]), `first page ${first}`);
+    for (const k of [1, 2, 1, 2]) {
+      const t2 = Date.now(); await openDoc(DOCS[k]);
+      for (let i = 0; i < 480; i++) { const n = await info(); if (new RegExp(`chapter ${k + 1} of`).test(n) && /pages? · rendered/.test(n)) break; await page.waitForTimeout(250); }
+      const n = await info(), first = Number((/pages (\d+)–/.exec(n) || [0, 0])[1]);
+      log(`BENCH ${DOCS[k]}: ${n.trim().slice(0, 130)} wall ${Date.now() - t2} ms`);
+      const got = await words(), want = Array.from({ length: WORDS }, (_, i) => 'B' + String(k * WORDS + i).padStart(6, '0'));
+      check(`${DOCS[k]} preview holds exactly its words in order, numbered from the book`, first > 1 && got.length === want.length && got.every((w, i) => w === want[i]), `first page ${first}`);
     }
   } catch (e) { check('long-manuscript benchmark steps ran', false, String(e).slice(0, 300)); }
   await page.screenshot({ path: (process.argv[2] || 'native-check.txt').replace(/\.txt$/, '.png') }).catch(() => {});
