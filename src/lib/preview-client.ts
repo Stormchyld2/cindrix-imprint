@@ -8,6 +8,7 @@ export type PageAction =
   | ({ type: 'edit' } & Pos)
   | { type: 'drop'; art: string | null; files: { name: string; bytes: ArrayBuffer }[]; to: Pos | null; after: boolean; side: 'left' | 'right' | 'center' };
 export interface RenderInfo { pages: number; renderMs: number; error?: string; }
+export type ZoomMode = 'width' | 'page' | number;
 let nextId = 1;
 
 /** One hidden iframe running one render; destroying it cancels the render. */
@@ -17,6 +18,7 @@ class FrameJob {
   destroyed = false;
   private ready: Promise<void>;
   private waiting = new Map<string, (m: any) => void>();
+  private abort = new AbortController();
   constructor(host: HTMLElement, private onClick: (c: ClickInfo) => void, private onAction: (a: PageAction) => void, url: string) {
     this.el = document.createElement('iframe');
     this.el.src = url;
@@ -30,23 +32,33 @@ class FrameJob {
   }
   private onMsg(e: MessageEvent) {
     const d = e.data;
-    if (d?.type === 'ready') { if (e.source !== this.el.contentWindow) return; }
-    else if (d?.job !== this.id) return;
+    if (e.source !== this.el.contentWindow || !d || this.destroyed) return;
+    if (d.type !== 'ready' && d.job !== this.id) return;
     if (d.type === 'click') { this.onClick(d); return; }
     if (['resize', 'move', 'remove', 'drop', 'edit'].includes(d.type)) { this.onAction(d); return; }
     this.waiting.get(d?.type)?.(d);
   }
   private call<T>(type: string, payload: object, reply: string): Promise<T> {
-    return this.ready.then(() => new Promise<T>((resolve) => {
-      this.waiting.set(reply, (m) => { this.waiting.delete(reply); resolve(m as T); });
-      this.el.contentWindow!.postMessage({ type, job: this.id, ...payload }, '*');
-    }));
+    return new Promise<T>((resolve, reject) => {
+      const signal = this.abort.signal;
+      const finish = () => { clearTimeout(timer); signal.removeEventListener('abort', cancel); this.waiting.delete(reply); };
+      const cancel = () => { finish(); reject(new Error('Preview frame cancelled')); };
+      const timer = window.setTimeout(() => { finish(); reject(new Error('Preview frame timed out: ' + type)); }, type === 'render' ? 60000 : 3000);
+      if (signal.aborted) { cancel(); return; }
+      signal.addEventListener('abort', cancel, { once: true });
+      void this.ready.then(() => {
+        if (signal.aborted) return;
+        this.waiting.set(reply, (m) => { finish(); resolve(m as T); });
+        this.el.contentWindow?.postMessage({ type, job: this.id, ...payload }, '*');
+      });
+    });
   }
   render(body: string, css: string, anchor: Pos | null, selection: Sel | null) { return this.call<RenderInfo>('render', { body, css, anchor, selection }, 'done'); }
   getAnchor() { return this.call<{ pos: Pos | null; selection: Sel | null }>('getAnchor', {}, 'anchor'); }
   async reveal(pos: Pos) { return (await this.call<{ ok: boolean }>('reveal', { pos }, 'revealed')).ok; }
+  setZoom(zoom: ZoomMode) { this.el.contentWindow?.postMessage({ type: 'zoom', job: this.id, zoom }, '*'); }
   show() { this.el.style.visibility = 'visible'; }
-  destroy() { this.destroyed = true; window.removeEventListener('message', this.onMsg); this.el.remove(); }
+  destroy() { this.destroyed = true; this.abort.abort(); this.waiting.clear(); window.removeEventListener('message', this.onMsg); this.el.remove(); }
 }
 
 /** Debounced, latest-wins renderer. A newer request cancels the render in flight; the visible pages are replaced only by a finished render, at the reading position of the old one. */
@@ -56,15 +68,19 @@ export class PreviewScheduler {
   private gen = 0;
   private inflight: { job: FrameJob; gen: number } | null = null;
   pendingSelection: Sel | null = null;
+  private zoom: ZoomMode = 'width';
+  private disposed = false;
   private latest: { body: string; css: string } | null = null;
   constructor(private host: HTMLElement, private onUpdate: (i: RenderInfo) => void, private onClick: (c: ClickInfo) => void, private onAction: (a: PageAction) => void, public debounceMs = 350, private url = '/preview-frame.html') {}
   request(body: string, css: string, delay = this.debounceMs) {
+    if (this.disposed) return;
     this.latest = { body, css };
+    this.inflight?.job.destroy(); this.inflight = null;
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => { this.timer = undefined; void this.start(); }, delay);
   }
   private async start() {
-    if (!this.latest) return;
+    if (!this.latest || this.disposed || !this.host.isConnected) return;
     if (this.inflight) { this.inflight.job.destroy(); this.inflight = null; }
     const gen = ++this.gen, { body, css } = this.latest;
     const job = new FrameJob(this.host, this.onClick, this.onAction, this.url);
@@ -73,14 +89,15 @@ export class PreviewScheduler {
     const anchor = kept?.pos ?? null, selection = kept?.selection ?? this.pendingSelection;
     this.pendingSelection = null;
     if (job.destroyed) return;
-    const info = await job.render(body, css, anchor, selection).catch(() => null);
+    const info = await job.render(body, css, anchor, selection).catch(err => ({ pages: 0, renderMs: 0, error: String(err) }));
     if (job.destroyed || !info || this.inflight?.gen !== gen) return; // cancelled or stale
     this.inflight = null;
     if (info.error) { job.destroy(); this.onUpdate(info); return; } // keep the last good pages on screen
-    job.show();
+    job.setZoom(this.zoom); job.show();
     const old = this.front; this.front = job; old?.destroy();
     this.onUpdate(info);
   }
-  reveal(pos: Pos) { return this.front?.reveal(pos) ?? Promise.resolve(false); }
-  destroy() { clearTimeout(this.timer); this.inflight?.job.destroy(); this.front?.destroy(); }
+  setZoom(zoom: ZoomMode) { this.zoom = zoom; this.front?.setZoom(zoom); }
+  reveal(pos: Pos) { return this.front?.reveal(pos).catch(() => false) ?? Promise.resolve(false); }
+  destroy() { this.disposed = true; clearTimeout(this.timer); this.inflight?.job.destroy(); this.front?.destroy(); this.inflight = null; this.front = null; }
 }

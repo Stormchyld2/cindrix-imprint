@@ -64,3 +64,5 @@ button.danger,.icon-btn.danger:hover{border-color:var(--danger);color:var(--dang
 .nav-row .row-actions{grid-column:2;display:flex;gap:2px;opacity:1;padding:0 0 2px 6px;flex-wrap:wrap}
 .nav-row .row-actions .icon-btn{border:1px solid var(--border);padding:2px;min-width:26px;min-height:24px}
 .nav-row .row-actions .icon-btn.danger{color:var(--danger)}
+
+.preview{overflow:hidden;min-width:260px}.page-host{overflow:hidden;min-width:0;width:100%}.preview-zoom{direction:ltr;padding:6px 12px;flex-shrink:0;border-bottom:1px solid var(--border)}.preview-zoom button,.preview-zoom select{padding:4px 8px;font-size:12px}

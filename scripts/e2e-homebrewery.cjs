@@ -25,6 +25,15 @@ const css0 = '@page{size:letter;margin:0.75in}body{font:11pt/1.35 serif}';
   const frame = (p) => p.frames().find((f) => f.url().includes('preview-frame') && f !== p.mainFrame());
   const snap = (p) => frame(p).evaluate(() => { const pages = [...document.querySelectorAll('.pagedjs_page')]; const toks = []; for (const pg of pages) for (const m of pg.querySelector('.pagedjs_page_content').innerText.matchAll(/W\d{5}/g)) toks.push(m[0]); return { pages: pages.length, toks, dup: toks.length - new Set(toks).size }; });
   let p = await open(doc, css0);
+  // Regression: the active iframe must survive/recover both preview visibility transitions.
+  await p.getByRole('tab', {name:'PDF viewer'}).click();
+  await p.getByRole('tab', {name:'Pages'}).click();
+  await p.waitForFunction(() => /pages? ·/.test(document.querySelector('.page-info')?.textContent ?? ''), null, {timeout:60000});
+  await p.getByRole('button', {name:'Toggle preview'}).click();
+  await p.getByRole('button', {name:'Toggle preview'}).click();
+  await p.waitForFunction(() => /pages? ·/.test(document.querySelector('.page-info')?.textContent ?? ''), null, {timeout:60000});
+  const bounds = await frame(p).evaluate(() => [...document.querySelectorAll('.pagedjs_page')].every(el=>{const r=el.getBoundingClientRect();return r.left>=-1 && r.right<=innerWidth+1;}));
+  check('preview remount and fit width', bounds);
   const base = await snap(p); console.log('baseline pages', base.pages, 'words', base.toks.length);
   const insert = async (menu, label) => { await p.locator(`.editor-slot:not([hidden]) .format-toolbar button[aria-label="Insert snippet"]`).first().click(); await p.getByRole('menuitem', { name: new RegExp('^' + label) }).click(); await p.waitForTimeout(300); };
   // Markdown snippets through the real toolbar menu, placed in the middle of the text

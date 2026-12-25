@@ -7,7 +7,7 @@ const wrap = document.getElementById('wrap')!;
 const out = document.getElementById('out')!;
 type Pos = { doc: number; line: number };
 type Sel = Pos & { index: number };
-let scale = 1;
+let zoomMode: 'width'|'page'|number = 'width';
 let selected: HTMLImageElement | null = null;
 const handlesEl = document.createElement('div');
 handlesEl.id = 'handles';
@@ -53,13 +53,19 @@ let JOB = 0;
 
 /** Scales the pages down to the pane width (never up) so a letter page is not cut off in a narrow split. */
 function fit() {
-  const page = out.querySelector('.pagedjs_page') as HTMLElement | null;
-  out.style.transform = ''; out.style.width = '';
-  if (!page) return;
-  const width = page.getBoundingClientRect().width;
-  scale = Math.min(1, (window.innerWidth - 24) / width);
-  out.style.transformOrigin = '0 0'; out.style.transform = `scale(${scale})`; out.style.width = `${100 / scale}%`;
-  wrap.style.height = `${out.offsetHeight * scale}px`;
+  const pages = [...out.querySelectorAll<HTMLElement>('.pagedjs_page')];
+  const collection = out.querySelector<HTMLElement>('.pagedjs_pages');
+  if (!pages.length || !collection || window.innerWidth <= 24 || window.innerHeight <= 24) return;
+  const width = Math.max(...pages.map(p => p.offsetWidth));
+  const height = Math.max(...pages.map(p => p.offsetHeight));
+  if (!width || !height) return;
+  const fitWidth = (window.innerWidth - 24) / width;
+  const scale = typeof zoomMode === 'number' ? zoomMode / 100 : Math.min(1, fitWidth, zoomMode === 'page' ? (window.innerHeight - 28) / height : Infinity);
+  // Zoom the derived pages, not the manuscript or its paper dimensions.
+  collection.style.setProperty('zoom', String(scale), 'important');
+  collection.style.setProperty('width', width + 'px', 'important');
+  collection.style.setProperty('margin-inline', 'auto', 'important');
+  out.style.setProperty('min-width', Math.ceil(width * scale + 24) + 'px', 'important');
 }
 /** Fixed-page images are taken out of the text flow and placed on their page, so they overlay it and never reflow it. */
 function placeFixed() {
@@ -81,7 +87,10 @@ async function render(body: string, css: string, a: Pos | null, sel: Sel | null)
   if (blocked) throw new Error("Inline styles are blocked by the Content Security Policy (style-src), so Paged.js cannot create its style sheets. Check 'security' in tauri.conf.json.");
   const previewer = new Previewer();
   await previewer.preview(body, [{ 'book.css': css }], out);
-  placeFixed(); fit();
+  placeFixed();
+  // Publication body columns/margins must not become viewport layout rules.
+  for (const [key,value] of Object.entries({'column-count':'1','column-width':'auto','margin':'0','padding':'0','width':'auto','min-width':'0','max-width':'none','overflow':'visible'})) document.body.style.setProperty(key,value,'important');
+  fit();
   if (a) reveal(a, false);
   if (sel) { const img = imageAt(sel); if (img) select(img); }
   return { pages: out.querySelectorAll('.pagedjs_page').length, renderMs: Math.round(performance.now() - t0) };
@@ -212,7 +221,8 @@ window.addEventListener('resize', () => { fit(); drawHandles(); });
 window.addEventListener('message', async (e) => {
   const m = e.data; if (!m || typeof m.job !== 'number') return;
   JOB = m.job;
-  if (m.type === 'render') post({ job: JOB, type: 'done', ...(await render(m.body, m.css, m.anchor, m.selection).catch((err) => ({ error: String(err) }))) });
+  if (m.type === 'zoom') { zoomMode = m.zoom; fit(); drawHandles(); }
+  else if (m.type === 'render') post({ job: JOB, type: 'done', ...(await render(m.body, m.css, m.anchor, m.selection).catch((err) => ({ error: String(err) }))) });
   else if (m.type === 'getAnchor') post({ job: JOB, type: 'anchor', pos: anchor(), selection: selected ? selOf(selected) : null });
   else if (m.type === 'reveal') { const ok = reveal(m.pos, true); if (ok) flash(m.pos); post({ job: JOB, type: 'revealed', ok }); }
 });

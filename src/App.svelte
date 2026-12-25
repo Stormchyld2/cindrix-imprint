@@ -300,6 +300,7 @@
   let previewMode = $state<'pages'|'pdf'>('pages');
   let previewHost = $state<HTMLDivElement>();
   let scheduler: PreviewScheduler | undefined;
+  let zoomMode = $state<'width'|'page'|number>('width');
   let pageInfo = $state('');
   let pageError = $state('');
   let imageUrls = $state<Record<string,string>>({});
@@ -326,12 +327,22 @@
     return book.sections.map((_, i) => `<section data-doc="${i}">${renderDocument(drafts[i] ?? '', resolveImage)}</section>`).join('\n');
   }
   $effect(() => {
-    if (!previewHost || view !== 'workspace' || !preview || previewMode !== 'pages') return;
-    if (!scheduler) scheduler = new PreviewScheduler(previewHost, i => { pageError = i.error ?? ''; if (!i.error) pageInfo = `${i.pages} page${i.pages === 1 ? '' : 's'} · rendered in ${i.renderMs} ms`; }, onPageClick, onPageAction);
-    void imageUrls; void session;
-    scheduler.request(bookBody(), (/\.callout|\.sidebar/.test(stylesheet) ? '' : BLOCK_CSS) + stylesheet);
+    const host = previewHost;
+    if (!host || view !== 'workspace' || !preview || previewMode !== 'pages') return;
+    const instance = new PreviewScheduler(host, i => { pageError = i.error ?? ''; if (!i.error) pageInfo = `${i.pages} page${i.pages === 1 ? '' : 's'} · rendered in ${i.renderMs} ms`; }, onPageClick, onPageAction);
+    scheduler = instance;
+    pageInfo = 'Rendering…'; pageError = '';
+    return () => { instance.destroy(); if (scheduler === instance) scheduler = undefined; };
   });
-  $effect(() => () => { scheduler?.destroy(); scheduler = undefined; });
+  $effect(() => {
+    if (!previewHost || view !== 'workspace' || !preview || previewMode !== 'pages') return;
+    void imageUrls; void session;
+    scheduler?.request(bookBody(), (/\.callout|\.sidebar/.test(stylesheet) ? '' : BLOCK_CSS) + stylesheet);
+  });
+  $effect(() => {
+    if (!previewHost || view !== 'workspace' || !preview || previewMode !== 'pages') return;
+    scheduler?.setZoom(zoomMode);
+  });
   /** Manual refresh: shows the pages tab and renders now (no debounce), whatever the stylesheet holds. */
   function refreshPreview() {
     if (!preview) preview = true;
@@ -473,9 +484,6 @@
     const file = (event.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
     try {pdfData=new Uint8Array(await file.arrayBuffer());say('PDF opened.', 'ok');} catch(error){say(String(error), 'error');}
-  }
-  async function testViewer(){
-    try {const result=await invoke<number[]>('sample_pdf');pdfData=new Uint8Array(result);preview=true;say('Reference PDF loaded.', 'ok');}catch(error){say(String(error), 'error');}
   }
 
   function downloadDraft() {
@@ -641,9 +649,16 @@
           <button role="tab" aria-selected={previewMode==='pages'} class:active={previewMode==='pages'} onclick={()=>previewMode='pages'}>Pages</button>
           <button role="tab" aria-selected={previewMode==='pdf'} class:active={previewMode==='pdf'} onclick={()=>previewMode='pdf'}>PDF viewer</button>
         </div>
-        {#if previewMode==='pdf'}<button disabled={busy} onclick={testViewer}>Test viewer</button><label class="file-button">Open PDF<input type="file" accept="application/pdf" onchange={openPdf}></label>{/if}
+        {#if previewMode==='pdf'}<label class="file-button">Open PDF<input type="file" accept="application/pdf" onchange={openPdf}></label>{/if}
       </div>
       {#if previewMode==='pages'}
+        <div class="preview-zoom toolbar" aria-label="Page display zoom">
+          <button class:active={zoomMode==='width'} onclick={()=>zoomMode='width'}>Fit Width</button>
+          <button class:active={zoomMode==='page'} onclick={()=>zoomMode='page'}>Fit Page</button>
+          <label>Zoom <select aria-label="Page zoom" value={typeof zoomMode==='number'?String(zoomMode):''} onchange={e=>{if(e.currentTarget.value)zoomMode=Number(e.currentTarget.value);}}>
+            <option value="" disabled>Auto</option>{#each [50,75,100,125,150,200] as z}<option value={z}>{z}%</option>{/each}
+          </select></label>
+        </div>
         {#if imageSel}
           <div class="image-tools" role="group" aria-label="Image tools">
             <strong title={imageSel.path}>{imageSel.path.split('/').at(-1)}</strong>
