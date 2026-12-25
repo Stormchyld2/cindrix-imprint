@@ -47,7 +47,7 @@
     "marked-extended-tables": "^2.0.1",
     "marked-subsuper-text": "^1.0.4",
     "pagedjs": "^0.5.0",
-    "pdfjs-dist": "^5.4.0",
+    "pdfjs-dist": "^6.2.108",
     "svelte": "^5.0.0"
   }
 }

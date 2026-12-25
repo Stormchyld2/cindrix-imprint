@@ -92,6 +92,13 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
   check('manual zoom applies', await (await frame()).evaluate(() => Number(document.querySelector('.pagedjs_pages').dataset.scale)===1));
   await page.getByRole('button', {name:'Fit Width',exact:true}).click();
   await page.getByRole('tab', {name:'PDF viewer'}).click();
+  { // the PDF viewer (pdfjs-dist 6.x) must open and draw a real PDF in WebView2
+    const tmp = require('path').join(require('os').tmpdir(), 'imprint-native.pdf'); require('fs').writeFileSync(tmp, require('./minimal-pdf.cjs')());
+    await page.locator('input[type=file][accept="application/pdf"]').setInputFiles(tmp);
+    await page.waitForSelector('canvas', { timeout: 20000 }); await page.waitForTimeout(1500);
+    const px = await page.evaluate(() => { const c = document.querySelector('canvas'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let dark = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 100) dark++; return { w: c.width, dark }; });
+    check('PDF viewer opens and draws a PDF', px.w > 100 && px.dark > 200, JSON.stringify(px));
+  }
   await page.getByRole('tab', {name:'Pages'}).click();
   await waitPages();
   check('PDF tab round trip restores current manuscript', await (await frame()).evaluate(() => document.body.innerText.includes('NATIVEPREVIEWCHECK')));
