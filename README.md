@@ -33,8 +33,9 @@ Windows is a target platform but **has not been built or tested yet**. See the
 Svelte 5, Tauri 2, TypeScript and CSS, with Rust where the Tauri backend needs it.
 Content will be stored as Markdown, JSON and YAML files on the local filesystem.
 
-Imprint works offline. It has no accounts, cloud services or telemetry, and database
-engines are prohibited, including as transitive dependencies.
+Imprint works offline. It has no accounts, cloud services or telemetry. A project is a plain
+folder of Markdown, JSON or YAML, CSS and image files, laid out like an Obsidian-style vault,
+and Imprint never uses a database for its own data.
 
 ## Development
 

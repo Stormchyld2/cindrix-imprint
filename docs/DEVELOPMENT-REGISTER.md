@@ -1,6 +1,6 @@
 # Development Register
 
-Last updated: 2026-12-25 (UTC), at the end of M0.
+Last updated: 2026-12-25 (UTC), after the donor assessment.
 
 ## Approved decisions
 
@@ -11,8 +11,10 @@ All come from the owner's directive, preserved in [DESIGN-BASELINE.md](DESIGN-BA
 | A1 | New application foundation, identifier `com.cindrixgames.imprint`; the earlier DesignCraft-based repository stays untouched |
 | A2 | Svelte 5, Tauri 2, TypeScript, CSS, and Rust where necessary |
 | A3 | Fully offline; no cloud, compulsory accounts, subscriptions or telemetry |
-| A4 | No SQL, SQLite or other databases, including transitive dependencies |
-| A5 | Local files in human-readable formats: Markdown, JSON, YAML |
+| A4 | No SQL, SQLite or other database for Imprint's own application data, project storage, settings or indexing. The system WebView and its internals are explicitly permitted (owner directive 2026-12-25) |
+| A5 | Obsidian-style vault: a project is a folder of Markdown manuscripts, JSON or YAML metadata, CSS themes, image artwork and PDF output (owner directives 2026-12-25) |
+| A8 | The stack is settled: Svelte 5, TypeScript, Tauri 2, Rust where necessary. Electron is not permitted. Not to be reopened (2026-12-25) |
+| A9 | Reuse working code from the owner's earlier Publisher repositories wherever practical; both stay unchanged (2026-12-25) |
 | A6 | Homebrewery is the source foundation, assessed first and never imported whole |
 | A7 | Milestones M0 to M5; only M0 is authorized |
 
@@ -32,12 +34,15 @@ Small and reversible, listed so the owner can object.
 
 | ID | Question | Recommendation |
 | --- | --- | --- |
-| D1 | Approve the renderer approach: the published `marked-hbfm` parser with a thin Imprint layer? | Approve. See [assessment, section 6](research/HOMEBREWERY-ASSESSMENT.md#6-recommendation-needs-owner-approval) |
-| D2 | The system webview contains its own SQLite. Does that fall outside the no-database rule? | Accept it as part of the operating system, and forbid storing Imprint data in it. The alternative is leaving Tauri. See "Database inspection" below |
+| D1 | *Superseded.* The Homebrewery-only approach was approved at 00:56 UTC, then paused by the donor directive. See D8 | See D8 |
+| D2 | *Closed 2026-12-25.* SQLite inside the system webview is permitted by the owner. Not to be investigated further | Nothing to do |
 | D3 | How to handle `expr-eval`, which has unfixed security advisories? | Replace it during M1 with a small arithmetic evaluator or a patched fork, before opening any untrusted manuscript |
 | D4 | What license should this public repository carry? | Owner's choice. Until then it grants no reuse rights |
 | D5 | How should Windows installers provide WebView2? | Bundle the offline installer. Tauri's default downloads WebView2 if it is missing, which needs a connection |
 | D6 | Where will Windows verification run? | An owner machine or a hosted Windows build, arranged before M1 needs PDF results |
+| D8 | Which renderer architecture for M1? | See [RENDERER-ASSESSMENT.md](research/RENDERER-ASSESSMENT.md), section 8 |
+| D9 | Vivliostyle is AGPL-3.0. Accept that, or use the MIT Paged.js route? | Use Paged.js, and keep Vivliostyle as a later option only if owner accepts AGPL |
+| D10 | Blackbox-Publisher has no license file. Confirm that its code may be reused here | Owner's confirmation, then add a header note on copied files |
 | D7 | Which page sizes matter first? | Decide before M1 styles are written; Homebrewery offers US Letter only |
 
 ## Implementation status
@@ -68,6 +73,8 @@ Tauri 2.13.1, Svelte 5.63.0.
 | `npm audit` | 0 vulnerabilities |
 
 ### Database inspection
+
+*Superseded in scope by the owner's directive of 2026-12-25: only Imprint's own dependencies and storage are restricted. The webview notes below are kept as evidence.*
 
 - **Application dependencies:** `package-lock.json` and `Cargo.lock` contain no known
   database packages. `Cargo.lock` covers all platforms, including Windows. This is
