@@ -7,34 +7,35 @@ publishing books. It is being built by Cindrix Games for tabletop roleplaying
 publications, sourcebooks, adventures, novels and other manuscripts, and is not tied to
 any particular game or genre.
 
+## Development direction
+
+Imprint continues the development of Cindrix Games' own unfinished [Blackbox Publisher](https://github.com/Stormchyld2/Blackbox-Publisher) application. The `feature/publisher-workspace` branch is the intended functional starting point, adapted into this repository while preserving Imprint's existing history and governance. The original repository remains unchanged.
+
+The goal is a genre-neutral publishing workspace, not a rewrite of existing usable functionality. Existing book and library management, manuscript organization, Markdown/CSS editing, filesystem persistence and publication tools will be retained where compatible.
+
+### Planned capabilities
+
+- Local book packages, collections, chapters and reusable publication themes.
+- Side-by-side Markdown/CSS editing and automatically updating paginated HTML preview.
+- Automatic pagination, overflow detection and continuous text reflow.
+- Artwork insertion, visual positioning, resizing and text wrapping.
+- Formatting and contextual editing controls.
+- On-demand PDF export and a separate finished-PDF inspection viewer.
+- Offline Windows desktop operation.
+
+Live preview must not depend on repeatedly generating and reloading complete PDFs. Renderer selection remains open between Paged.js and Vivliostyle, subject to targeted live-preview testing, PDF fidelity and licensing review. Homebrewery remains a potential source of compatible Markdown authoring functionality, not the application foundation.
+
 ## Status
 
-**Milestone M0, repository foundation.** Imprint cannot edit, render or export a book yet.
+**Milestone M0 — repository foundation.** The existing Imprint desktop shell and development checks are in place. Migration of Blackbox Publisher functionality is the revised development direction, not a claim of completed integration. Live preview, artwork manipulation and Windows PDF output remain to be verified in Imprint. The application icon is a placeholder, not approved branding.
 
-| Works today | Intended, not implemented |
-| --- | --- |
-| Opens a desktop window showing the application name, tagline and version | Markdown rendering based on [Homebrewery](https://github.com/naturalcrit/homebrewery) |
-| Development and build commands | Universal, genre-neutral page styles and Cindrix branding |
-| Smoke tests, including a check for prohibited database packages | Local manuscript storage and management |
-| | Automatic pagination and overflow detection |
-| | Book structure and chapter organization |
-| | Image insertion, positioning, resizing and text wrapping |
-| | Formatting and contextual editing tools |
-| | Reusable publication themes |
-| | PDF export |
-
-The application icon is a **placeholder**, not approved branding.
-
-Windows is a target platform but **has not been built or tested yet**. See the
-[development register](docs/DEVELOPMENT-REGISTER.md) for what has been verified.
+See the [development register](docs/DEVELOPMENT-REGISTER.md) for recorded implementation evidence. Existing milestone documentation may still reflect the earlier development direction until reconciled during integration.
 
 ## Technology
 
-Svelte 5, Tauri 2, TypeScript and CSS, with Rust where the Tauri backend needs it.
-Content will be stored as Markdown, JSON and YAML files on the local filesystem.
+Svelte 5, Tauri 2, TypeScript, CSS and Rust. Manuscripts, metadata and settings use ordinary local Markdown, JSON, YAML where appropriate, CSS and artwork files in a vault-style folder structure.
 
-Imprint works offline. It has no accounts, cloud services or telemetry, and database
-engines are prohibited, including as transitive dependencies.
+Imprint is designed for offline operation without accounts, cloud services or telemetry. Application-managed SQL, SQLite and other database engines are prohibited for content, settings, indexing and persistence. Internal storage used by required system WebViews is permitted; it is not Imprint's application data store. No Electron or Obsidian runtime is required.
 
 ## Development
 
@@ -90,4 +91,4 @@ embeds the `dist/` folder.
 ## License
 
 No license has been chosen for Cindrix Imprint, so no permission to reuse it is granted.
-No Homebrewery code is included at this stage.
+Reuse of the owner's original Blackbox Publisher code is intended. Third-party components remain subject to their respective licenses and attribution requirements. Renderer licensing must be resolved before distribution.
