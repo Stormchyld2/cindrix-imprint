@@ -18,7 +18,7 @@ implementation work.**
 | Licence provenance | Blackbox code has no licence file; the owner authorized reuse. Third-party: CodeMirror (MIT), pdf.js (Apache-2.0), lucide-svelte (ISC), serde and tempfile (MIT or Apache-2.0), rfd (MIT). **`@vivliostyle/cli` is AGPL-3.0** and is used only by the inherited PDF script; its future is open decision D9. A generated notice list is built into the portable package by the Windows workflow (not a legal review) |
 | Assets | The Blackbox logo is archived only and not used. Fonts and icons were not checked for redistribution rights; the application icon is a placeholder |
 | Modifications | Branding, template ids, sample-series naming, `lib.rs` command registration, window settings, extracted `scripts/path-normalize.mjs`. Details per file in the migration register |
-| Tests and verification | Linux: `npm run check` (0 errors, 9 warnings), vitest, `node --test` prototype test, `cargo test` 6 of 6, debug build launches. Windows: the CI run on commit 60ea0fc built the Tauri app and passed check, tests and `cargo test` (that run's log shows success; no application launch or use was tested). PDF preview and export: not working (engine not packaged) |
+| Tests and verification | Linux: `npm run check` (0 errors, 9 warnings), vitest, `node --test` prototype test, `cargo test` 6 of 6, debug build launches. Windows: CI run 51708023570 (commit b5411d5) passed check, tests and `cargo test`, built the app, and the extracted portable ZIP was still running after 15 s; using the app was not tested. PDF preview and export: not working (engine not packaged) |
 
 ## R2. Paged.js and Vivliostyle core (evaluation only)
 

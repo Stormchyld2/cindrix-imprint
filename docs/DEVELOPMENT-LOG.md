@@ -53,3 +53,8 @@ The preview is still the inherited PDF preview; the paginated HTML preview is th
 - Windows workflow: Portable ZIP (default), Installer or Both; runs on pull requests as the single CI. Renderer-dependent
   regression tests recorded as pending; the Windows path normaliser is extracted and unit-tested.
 - Inherited window settings restored (maximized, 900x600 minimum).
+
+Windows evidence (GitHub Actions, windows-latest): run 51708023570 (portable, commit b5411d5) passed type-check, vitest, `cargo test`
+(6 of 6) and the build; the ZIP was extracted to a new folder and `cindrix-imprint.exe` was still running after 15 s with
+window title "Cindrix Imprint". Artifact `cindrix-imprint-windows-portable` (3.4 MB: exe, README, BUILD-INFO, licence lists).
+Not verified: using the app, offline operation on a clean machine, behaviour without WebView2. This is a development build with no PDF engine.

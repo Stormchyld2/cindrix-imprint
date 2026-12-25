@@ -11,10 +11,13 @@ It was produced by the "Windows build" GitHub workflow and has not been verified
 | Microsoft Visual C++ runtime | Linked statically by Rust's default Windows target; no separate install expected. Not verified. |
 | Node.js, Vivliostyle CLI, bundled browser | **Not included.** The inherited PDF preview and export need them. The app shows "Engine Offline" and PDF export is unavailable. |
 
-## What works in this package, as far as verified
+## What is verified
 
-Nothing has been verified on Windows. On Linux the same code builds, passes its tests, and starts. Book editing and file
-handling are expected to work; PDF preview and export do not, because the engine is not packaged.
+- GitHub Actions run 51708023570 (windows-latest, commit b5411d5): checks and tests passed, the app built, the ZIP was extracted
+  into a fresh folder and the executable was still running after 15 seconds with the window title "Cindrix Imprint".
+- Not verified: actually using the app (editing, saving, creating books through native dialogs), offline use on a clean
+  machine, and behaviour when WebView2 is missing.
+- PDF preview and export do not work, because the engine is not packaged. **This is a development build, not a publishing release.**
 
 ## Original portable packaging
 
