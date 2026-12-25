@@ -87,3 +87,7 @@ Windows owner evidence at d3ade64: styled pages render but are horizontally clip
 
 ## 2026-12-25 — Native validation gate
 Owner requires successful native validation before another test build. Fixed-port CDP attachment repeatedly failed; root cause not established. Try isolated WebView2 profile and dynamic port discovery, add native fit/zoom/remount checks and failure diagnostics. Portable artifact only on successful validation. Explicit round name independent of PR title. No Vivliostyle cleanup. Execution pending.
+
+
+## 2026-12-25 — Separate validation from packaging
+Run 51802914743 launched and maximized Imprint, but WebView2 process command line lacked the requested remote debugging flags; DevToolsActivePort was absent. Owner approved validation-only PR workflow, explicit manual packaging after native success. This checkpoint changes workflow sequencing only; CDP attachment remains unresolved. Renderer consolidation approved and queued, not implemented.

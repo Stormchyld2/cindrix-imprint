@@ -1,24 +1,15 @@
 name: Cindrix Imprint — Windows Build & Validation
-run-name: "Imprint — Preview Lifecycle & Native Validation — ${{ inputs.package || 'portable' }}"
-# Imprint's single CI workflow. It type-checks and tests the frontend, runs the Rust tests, builds the Tauri app for
-# Windows and packages it. Manual runs choose the package type; Portable is the default.
-#   portable  : ZIP with the application executable, notices and a README (no installer)
-#   installer : NSIS and MSI installers (the executable is built too)
-#   both      : everything
-# DEVELOPMENT BUILD: the PDF engine (Node.js + Vivliostyle CLI + a browser) is NOT bundled, so PDF preview and export
-# report "Engine Offline". The original portable engine assembly is archived, inactive, in
-# docs/inherited/blackbox-publisher-a931f3e/.github/workflows/windows-desktop.yml.archived. Renderer-dependent
-# regression tests are pending (docs/RENDERING-REGRESSION.md).
-# The inherited web-only (workspace.yml) and Linux prototype PDF (prototype.yml) workflows are archived; their
-# type-check (npm run check) and compile (tauri build runs vite build) steps are covered here.
+run-name: "Imprint — Windows ${{ inputs.package || 'validation' }}"
+# Pull requests validate the native executable without packaging.
+# Packaging is explicit via workflow_dispatch and only follows successful native validation.
 on:
   workflow_dispatch:
     inputs:
       package:
         description: 'Package to build'
         type: choice
-        options: [portable, installer, both]
-        default: portable
+        options: [validation, portable, installer, both]
+        default: validation
   pull_request:
     branches: [main]
 permissions:
@@ -27,7 +18,7 @@ jobs:
   build:
     runs-on: windows-latest
     env:
-      PACKAGE: ${{ inputs.package || 'portable' }}
+      PACKAGE: ${{ inputs.package || 'validation' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -45,14 +36,39 @@ jobs:
         run: npm run verify:migration
       - name: Run Rust backend tests
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
-      - name: Build (executable only)
-        if: env.PACKAGE == 'portable'
+      - name: Compile native validation executable
         run: npx tauri build --no-bundle -- --locked
-      - name: Build (executable and installers)
-        if: env.PACKAGE != 'portable'
+      - name: Launch check and native preview check (real app, real WebView2)
+        id: native
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $target = (Resolve-Path src-tauri/target/release/cindrix-imprint.exe).Path
+          Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class W{[DllImport("user32.dll")]public static extern bool IsZoomed(IntPtr h);}'
+          npm install --no-save --no-package-lock playwright-core@1.49.1
+          # Let a script attach to the app's WebView2 over its remote-debugging port.
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP "imprint-webview-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=0 --remote-debugging-address=127.0.0.1'
+          New-Item -ItemType Directory -Force $env:WEBVIEW2_USER_DATA_FOLDER | Out-Null
+          $p = Start-Process -FilePath $target -PassThru
+          Start-Sleep -Seconds 8
+          if ($p.HasExited) { throw "Application exited early with code $($p.ExitCode)" }
+          $p.Refresh()
+          Write-Host "Running. Window title: $($p.MainWindowTitle). Maximized (IsZoomed): $([W]::IsZoomed($p.MainWindowHandle))"
+          $report = Join-Path $env:RUNNER_TEMP 'native-check.txt'
+          node scripts/native-preview-check.cjs $report
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedgewebview2|cindrix-imprint' } | Select-Object Name,ProcessId,CommandLine | Format-List
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            throw "Native preview check failed (exit $code)"
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+      - name: Build installers after validation
+        if: env.PACKAGE == 'installer' || env.PACKAGE == 'both'
         run: npx tauri build -- --locked
       - name: Collect third-party notices
-        if: env.PACKAGE != 'installer'
+        if: env.PACKAGE == 'portable' || env.PACKAGE == 'both'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -64,50 +80,21 @@ jobs:
             ForEach-Object { "{0} {1}: {2}" -f $_.name, $_.version, $_.license } | Set-Content out/notices/cargo-licenses.txt
           Set-Content out/notices/README.txt "Generated lists of declared licences. They are not a legal review. The npm list covers production dependencies and is over-inclusive: @vivliostyle/cli (AGPL-3.0) is a dependency of the inherited PDF script but is not bundled in this package. Microsoft Edge WebView2 is a system component, not included."
       - name: Assemble portable folder
-        if: env.PACKAGE != 'installer'
+        if: env.PACKAGE == 'portable' || env.PACKAGE == 'both'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $dir = New-Item -ItemType Directory -Path 'out/CindrixImprint-portable' -Force
           Copy-Item src-tauri/target/release/cindrix-imprint.exe $dir
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'native-check.txt') "$dir/NATIVE-CHECK.txt"
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'native-check.png') "$dir/NATIVE-CHECK.png" -ErrorAction SilentlyContinue
           Copy-Item docs/WINDOWS-PACKAGING.md "$dir/README.md"
           Copy-Item out/notices "$dir/licenses" -Recurse
           Copy-Item docs/inherited/blackbox-publisher-a931f3e/docs/THIRD-PARTY-LICENSES.md "$dir/licenses/INHERITED-THIRD-PARTY-LICENSES.md"
           Copy-Item docs/third-party/* "$dir/licenses/"
           @("Cindrix Imprint portable build", "DEVELOPMENT BUILD: live preview included; PDF export unavailable. Extract the downloaded artifact once, then run cindrix-imprint.exe.", "Commit: $env:GITHUB_SHA", "Built: $((Get-Date).ToUniversalTime().ToString('o'))", "Package option: $env:PACKAGE") | Set-Content "$dir/BUILD-INFO.txt"
-      - name: Launch check and native preview check (real app, real WebView2)
-        id: native
-        if: env.PACKAGE != 'installer'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $target = Join-Path $env:RUNNER_TEMP 'portable-launch'
-          Copy-Item out/CindrixImprint-portable $target -Recurse -Force
-          Get-ChildItem $target -Recurse -File | ForEach-Object { Write-Host $_.FullName.Substring($target.Length) }
-          foreach ($need in 'cindrix-imprint.exe','README.md','BUILD-INFO.txt','licenses') { if (-not (Test-Path (Join-Path $target $need))) { throw "Missing $need" } }
-          Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class W{[DllImport("user32.dll")]public static extern bool IsZoomed(IntPtr h);}'
-          npm install --no-save --no-package-lock playwright-core@1.49.1
-          # Let a script attach to the app's WebView2 over its remote-debugging port.
-          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP "imprint-webview-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=0 --remote-debugging-address=127.0.0.1'
-          New-Item -ItemType Directory -Force $env:WEBVIEW2_USER_DATA_FOLDER | Out-Null
-          $p = Start-Process -FilePath (Join-Path $target 'cindrix-imprint.exe') -PassThru
-          Start-Sleep -Seconds 8
-          if ($p.HasExited) { throw "Application exited early with code $($p.ExitCode)" }
-          $p.Refresh()
-          Write-Host "Running. Window title: $($p.MainWindowTitle). Maximized (IsZoomed): $([W]::IsZoomed($p.MainWindowHandle))"
-          $report = Join-Path $env:RUNNER_TEMP 'native-check.txt'
-          node scripts/native-preview-check.cjs $report
-          $code = $LASTEXITCODE
-          Copy-Item $report out/CindrixImprint-portable/NATIVE-CHECK.txt -ErrorAction SilentlyContinue
-          Copy-Item ($report -replace '\.txt$','.png') out/CindrixImprint-portable/NATIVE-CHECK.png -ErrorAction SilentlyContinue
-          Stop-Process -Id $p.Id -Force
-          if ($code -ne 0) {
-            Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedgewebview2|cindrix-imprint' } | Select-Object Name,ProcessId,CommandLine | Format-List
-            throw "Native preview check failed (exit $code)"
-          }
       - name: Collect installers
-        if: env.PACKAGE != 'portable'
+        if: env.PACKAGE == 'installer' || env.PACKAGE == 'both'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out/installers | Out-Null
@@ -122,21 +109,21 @@ jobs:
             $lines += "- $($_.Name) ($([math]::Round($_.Length/1MB,2)) MB) SHA-256 $h"
           }
           $lines += ""
-          $lines += "Verified by this run: type-check, tests, migration register, cargo tests, build. Native preview check: the real app was started from a copy of the folder and driven through WebView2 (pages rendered, typing updates, manual Render); result in NATIVE-CHECK.txt inside the artifact."
+          $lines += "Verified by this run: type-check, tests, migration register, cargo tests, build. Native preview check: the real app was started from the compiled executable and driven through WebView2 (pages rendered, typing updates, manual Render); result in the native validation diagnostics."
           $lines += "Not verified: use of the application, offline operation on a clean machine, WebView2 absence behaviour."
           $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8
       - uses: actions/upload-artifact@v4
-        if: ${{ success() }}
+        if: ${{ success() && env.PACKAGE != 'validation' }}
         with:
           name: cindrix-imprint-windows-${{ env.PACKAGE }}
           path: |
             out/CindrixImprint-portable
             out/installers
           if-no-files-found: error
-      - name: Upload native failure diagnostics
-        if: ${{ failure() && steps.native.outcome == 'failure' }}
+      - name: Upload native validation diagnostics
+        if: ${{ !cancelled() && steps.native.outcome != 'skipped' }}
         uses: actions/upload-artifact@v4
         with:
-          name: native-preview-failure-diagnostics
+          name: native-preview-diagnostics
           path: ${{ runner.temp }}/native-check.*
           if-no-files-found: warn
