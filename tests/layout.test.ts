@@ -51,3 +51,18 @@ describe('layout settings', () => {
     expect(imageStyle({ width: 100, span: 'all' })).toMatch(/column-span:all/);
   });
 });
+
+import { DEFAULT_STYLESHEET } from '../src/lib/default-stylesheet';
+import { MARKDOWN_SNIPPETS } from '../src/lib/snippets';
+describe('built-in stylesheet', () => {
+  it('styles every block and span class that the Insert menu produces', () => {
+    const names = new Set<string>();
+    for (const sn of MARKDOWN_SNIPPETS) for (const m of sn.text.matchAll(/\{\{([a-z][\w-]*)/g)) names.add(m[1]);
+    expect([...names].sort()).toEqual(expect.arrayContaining(['callout', 'sidebar', 'reference', 'quote', 'readaloud', 'gm-only', 'rules-example', 'statblock', 'full', 'box', 'highlight']));
+    for (const n of names) expect(DEFAULT_STYLESHEET, `no rule for .${n}`).toMatch(new RegExp(`\\.${n}\\b`));
+  });
+  it('covers headings, tables, lists, page numbers and the title page', () => {
+    for (const piece of ['h1,', 'h6 {', 'thead th', 'break-inside: avoid', '@bottom-center', '@page title', '.doc.type-title', 'ul, ol', 'blockquote', 'pre {']) expect(DEFAULT_STYLESHEET).toContain(piece);
+    expect(DEFAULT_STYLESHEET).not.toMatch(/dungeon|d&d|armor class|challenge rating/i);
+  });
+});

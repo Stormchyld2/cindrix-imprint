@@ -11,7 +11,7 @@
   import PdfViewer from './components/PdfViewer.svelte';
   import { renderDocument } from './lib/markdown-render';
   import { parseAttrs, updateImageInLine, locateImage, type ImageAttrs } from './lib/image-attrs';
-  import { BLOCK_CSS } from './lib/snippets';
+  import { DEFAULT_STYLESHEET } from './lib/default-stylesheet';
   import { parseLayout, sectionClass, buildPreviewCss, type Layout, type SectionLayout } from './lib/layout';
   import { insertImage, moveImage, removeImage, imageMarkdown, blockEnd } from './lib/image-edit';
   import { PreviewScheduler, type ClickInfo, type PageAction, type Sel, type PreviewStatus } from './lib/preview-client';
@@ -28,7 +28,8 @@
   const rawSample = [title, chapter, reference];
 
   let book = $state<Book>(fixture as Book);
-  let layout = $derived<Layout>(parseLayout(book.layout));
+  let appSettings = $state<{libraryRoot?:string|null;stylesheetDir?:string|null;defaultLayout?:unknown}>({});
+  let layout = $derived<Layout>(parseLayout(book.layout ?? appSettings.defaultLayout));
   let sectionLayouts = $derived<SectionLayout[]>(book.sections.map(s => ({ type: s.type, columns: s.columns ?? undefined, start: s.start ?? undefined })));
   // What the editor holds (always "\n" line endings) and the baseline it is compared with to decide "dirty".
   let originals = $state(rawSample.map(toEditorText));
@@ -167,6 +168,7 @@
     if (!root) { // the bundled sample has no folder: keep the choice in memory only
       const p = patch as { layout?: Layout; sections?: { index: number; columns: 1|2|null; start: string|null }[] };
       if (p.layout) book = { ...book, layout: p.layout };
+      if ((patch as {stylesheet?: unknown}).stylesheet !== undefined) book = { ...book, stylesheet: (patch as {stylesheet: unknown}).stylesheet };
       for (const o of p.sections ?? []) book.sections[o.index] = { ...book.sections[o.index], columns: o.columns, start: (o.start === 'default' ? null : o.start) as 'page'|'continuous'|null };
       say(done + ' (sample only; it is not saved).', 'info'); return;
     }
@@ -177,6 +179,49 @@
   }
   function setLayout(change: Partial<Layout>) { return applyManifestPatch({ layout: { ...layout, ...change } }, 'Layout saved to book.json'); }
   function setSectionLayout(index: number, columns: 1|2|null, start: 'page'|'continuous'|'default') { return applyManifestPatch({ sections: [{ index, columns, start }] }, 'Document layout saved to book.json'); }
+
+
+  // ---- settings and the reusable stylesheet library ---------------------------------------------------------------
+  // A publication stores only the NAME of a library stylesheet (book.json "stylesheet": {"library":"rules.css"}); the file
+  // is looked up in the folder chosen on each computer. If it is missing there, the built-in stylesheet is used and a
+  // notice is shown; nothing is copied or overwritten. The publication's own book.css is always applied on top.
+  let baseCss = $state(DEFAULT_STYLESHEET);
+  let styleNote = $state('');
+  let libraryStyles = $state<{name:string;bytes:number}[]>([]);
+  let styleRefresh = $state(0);
+  async function loadSettings() { try { appSettings = (await invoke<typeof appSettings|null>('get_settings')) ?? {}; } catch { /* sample mode */ } }
+  async function refreshStyles() {
+    const dir = appSettings.stylesheetDir;
+    if (!dir) { libraryStyles = []; styleNote = ''; styleRefresh++; return; }
+    try { libraryStyles = await invoke<{name:string;bytes:number}[]>('list_stylesheets', { dir }); } catch (error) { libraryStyles = []; say(`Stylesheet folder: ${error}`, 'warn'); }
+    styleRefresh++;
+  }
+  function chosenLibraryStyle(): string | null { const c = book.stylesheet as {library?:string}|string|null|undefined; return c && typeof c === 'object' && typeof c.library === 'string' ? c.library : null; }
+  let styleToken = 0;
+  async function resolveBase() {
+    const name = chosenLibraryStyle(), dir = appSettings.stylesheetDir, token = ++styleToken;
+    if (!name) { baseCss = DEFAULT_STYLESHEET; styleNote = ''; return; }
+    if (!dir) { baseCss = DEFAULT_STYLESHEET; styleNote = `This publication uses the stylesheet "${name}", but no stylesheet folder is set on this computer. The built-in stylesheet is used instead.`; return; }
+    try { const css = await invoke<string>('read_stylesheet', { dir, name }); if (token === styleToken) { baseCss = css; styleNote = ''; } }
+    catch (error) { if (token === styleToken) { baseCss = DEFAULT_STYLESHEET; styleNote = `The stylesheet "${name}" could not be used (${error}). The built-in stylesheet is used instead.`; } }
+  }
+  $effect(() => { void book.stylesheet; void appSettings.stylesheetDir; void styleRefresh; void resolveBase(); });
+  async function chooseStyleFolder() {
+    const dir = await invoke<string | null>('choose_folder', { title: 'Choose the folder that holds your reusable stylesheets' }).catch(() => null);
+    if (!dir) return;
+    try { appSettings = await invoke('save_app_settings', { patch: { stylesheetDir: dir } }); await refreshStyles(); say(`${libraryStyles.length} stylesheet${libraryStyles.length === 1 ? '' : 's'} found in ${dir}`, 'ok'); }
+    catch (error) { say(String(error), 'error'); }
+  }
+  async function clearStyleFolder() { try { appSettings = await invoke('save_app_settings', { patch: { stylesheetDir: null } }); await refreshStyles(); say('Stylesheet folder cleared. Publications fall back to the built-in stylesheet.', 'info'); } catch (error) { say(String(error), 'error'); } }
+  async function chooseStylesheet(value: string) { await applyManifestPatch({ stylesheet: value === '' ? 'default' : { library: value } }, 'Stylesheet choice saved to book.json'); }
+  async function saveDefaultLayout(change: Partial<Layout>) {
+    const next = { ...parseLayout(appSettings.defaultLayout), ...change };
+    try { appSettings = await invoke('save_app_settings', { patch: { defaultLayout: next } }); say('Application default layout saved.', 'ok'); } catch (error) { say(String(error), 'error'); }
+  }
+  async function forgetWorkspace() {
+    clearTimeout(stateTimer); workspace = sanitizeWorkspace(null); docStates = {}; previewPos = null;
+    try { await invoke('save_workspace_state', { state: workspace }); say('Remembered workspace positions cleared. Manuscripts were not touched.', 'ok'); } catch (error) { say(String(error), 'error'); }
+  }
 
   // ---- saving -------------------------------------------------------------------------------------------------
   type Outcome = {ok:true;name:string;path:string} | {ok:false;name:string;error:string};
@@ -403,7 +448,7 @@
   }
   async function loadArtwork() { artwork = root ? (await invoke<string[]>('list_artwork', { root }).catch(() => [])) ?? [] : []; }
   $effect(() => { void root; imageUrls = {}; loadingImages.clear(); void loadArtwork(); });
-  function previewCss() { return buildPreviewCss(layout, sectionLayouts, stylesheet, /\.callout|\.sidebar/.test(stylesheet) ? '' : BLOCK_CSS); }
+  function previewCss() { return buildPreviewCss(layout, sectionLayouts, stylesheet, baseCss + '\n'); }
   function bookBody() {
     return book.sections.map((_, i) => `<section data-doc="${i}" class="${sectionClass(layout, sectionLayouts[i])}">${renderDocument(drafts[i] ?? '', resolveImage)}</section>`).join('\n');
   }
@@ -532,10 +577,11 @@
 
   onMount(() => {
     void loadRemembered();
+    void loadSettings().then(refreshStyles);
     void restoreLastBook();
     let stop: (() => void) | undefined;
     void listen('close-requested', () => { closeAsk = true; }).then(f => { stop = f; }).catch(() => {});
-    const onFocus = () => { void checkExternal(); };
+    const onFocus = () => { void checkExternal(); void refreshStyles(); };
     window.addEventListener('focus', onFocus);
     const onHide = () => { if (document.visibilityState === 'hidden') flushWorkspaceState(); };
     document.addEventListener('visibilitychange', onHide); window.addEventListener('pagehide', flushWorkspaceState);
@@ -635,6 +681,23 @@
           <label>Start<select value={section.start ?? 'default'} onchange={(e)=>void setSectionLayout(i, section.columns ?? null, e.currentTarget.value as 'page'|'continuous'|'default')}><option value="default">Publication default</option><option value="page">New page</option><option value="continuous">Continue</option></select></label>
         </div>
       {/each}
+    </section>
+    <section><h2>Stylesheet</h2><p class="muted">The built-in stylesheet is the base. A library stylesheet replaces it for this publication; your own book.css is always applied on top. Only the file name is saved in book.json.</p>
+      <label>Base stylesheet<select value={chosenLibraryStyle() ?? ''} onchange={(e)=>void chooseStylesheet(e.currentTarget.value)}><option value="">Built-in default</option>{#each libraryStyles as st}<option value={st.name}>{st.name}</option>{/each}{#if chosenLibraryStyle() && !libraryStyles.some(x=>x.name===chosenLibraryStyle())}<option value={chosenLibraryStyle()}>{chosenLibraryStyle()} (not found)</option>{/if}</select></label>
+      {#if styleNote}<p class="banner warn"><TriangleAlert size={14}/> {styleNote}</p>{/if}
+      <button onclick={()=>{tab='CSS';selectDocument(-1);view='workspace';}}>Edit this publication's own stylesheet (book.css)</button>
+    </section>
+    <section><h2>Stylesheet library</h2><p class="muted">Choose a folder of reusable .css files. They appear in the list above and are found again whenever you refresh or return to the app.</p>
+      <p class="muted">{appSettings.stylesheetDir ?? 'No folder chosen'}</p>
+      <div class="toolbar"><button onclick={chooseStyleFolder}><FolderOpen size={15}/> Choose folder</button><button disabled={!appSettings.stylesheetDir} onclick={()=>void refreshStyles()}><RefreshCw size={15}/> Refresh</button><button disabled={!appSettings.stylesheetDir} onclick={clearStyleFolder}>Clear</button></div>
+      {#if libraryStyles.length}<ul class="muted">{#each libraryStyles as st}<li>{st.name}</li>{/each}</ul>{:else if appSettings.stylesheetDir}<p class="muted">No .css files found in that folder.</p>{/if}
+    </section>
+    <section><h2>Application defaults</h2><p class="muted">Used by publications that have no layout of their own.</p>
+      <label>Columns<select value={String(parseLayout(appSettings.defaultLayout).columns)} onchange={(e)=>void saveDefaultLayout({columns:Number(e.currentTarget.value)===2?2:1})}><option value="1">One column</option><option value="2">Two columns</option></select></label>
+      <label>Chapters start<select value={parseLayout(appSettings.defaultLayout).chapterStart} onchange={(e)=>void saveDefaultLayout({chapterStart:e.currentTarget.value==='continuous'?'continuous':'page'})}><option value="page">On a new page</option><option value="continuous">Directly after the previous chapter</option></select></label>
+    </section>
+    <section><h2>Workspace</h2><p class="muted">Open documents, cursor positions, preview position, zoom and panel sizes are remembered automatically in the app's settings folder, apart from your manuscripts.</p>
+      <button onclick={forgetWorkspace}>Forget remembered positions</button>
     </section>
   </div></div></main>
 {:else if view==='publish'}
