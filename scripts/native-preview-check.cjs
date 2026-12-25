@@ -183,10 +183,13 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
     const CH = 6, WORDS = Number(process.env.IMPRINT_BENCH_WORDS || 9000); let bw = 0;
     const chapterText = (k) => { let t = `# Bench ${k} BENCH${k}\n\n`; for (let p = 0; p < WORDS / 60; p++) t += Array.from({ length: 60 }, () => 'B' + String(bw++).padStart(6, '0')).join(' ') + '\n\n'; return t; };
     for (let k = 1; k <= CH; k++) {
-      await page.getByRole('button', { name: 'Add chapter' }).click();
-      await page.getByRole('dialog').getByLabel('Title').fill(`Bench ${k}`);
-      await page.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click();
-      await page.getByRole('dialog').waitFor({ state: 'detached', timeout: 30000 });
+      log(`bench: adding chapter ${k}`);
+      await page.getByRole('button', { name: 'Add chapter' }).click({ timeout: 30000 });
+      const dlg = page.getByRole('dialog', { name: 'Add' });
+      await dlg.waitFor({ state: 'visible', timeout: 30000 }).catch(async (e) => { throw new Error('Add chapter dialog did not open: ' + (await page.locator('.app-status').innerText().catch(() => '?')) + ' ' + String(e).slice(0, 80)); });
+      await dlg.locator('input').first().fill(`Bench ${k}`, { timeout: 30000 });
+      await dlg.getByRole('button', { name: 'Add', exact: true }).click();
+      await dlg.waitFor({ state: 'detached', timeout: 60000 });
       await page.locator('.library').getByText(`Bench ${k}`, { exact: false }).first().click();
       await page.locator('.editor-slot:not([hidden]) .cm-content').click(); await page.keyboard.press('Control+a'); await page.keyboard.insertText(chapterText(k));
     }
