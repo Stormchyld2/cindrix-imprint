@@ -1,6 +1,6 @@
-# Blackbox Protocol Dice Tray
+# Cindrix Dice Tray
 
-The dice tray from Catalyst, as a standalone Windows and Android app for Blackbox Protocol.
+The dice tray from Catalyst, as a standalone Windows and Android app for tabletop games.
 
 It is the same tray, with the same look and behaviour: 3D physics dice (Dice Box),
 d4 through d20 plus the percentile d100, advantage and disadvantage, modifiers,
@@ -12,7 +12,7 @@ one tap away with the D100 and D20 quick-roll buttons.
 ## What changed from Catalyst
 
 - The tray opens when the app starts. Closing it shows an "Open dice tray" button.
-- The Catalyst mark printed into the mat is replaced by the Blackbox Protocol mark.
+- The Catalyst mark printed into the mat is replaced by the Cindrix Games mark.
 - Settings and tray position are saved under `blackbox-protocol:` keys.
 - The expanded tray fills the whole window (Windows) or screen (Android); on a phone
   in portrait its side rails become rows above and below the mat (`src/styles/standalone.css`).
@@ -48,7 +48,7 @@ Building the desktop app needs the [Tauri prerequisites](https://tauri.app/start
 npm run tauri build
 ```
 
-The portable exe is `src-tauri/target/release/blackbox-protocol-dice-tray.exe`, and the
+The portable exe is `src-tauri/target/release/cindrix-dice-tray.exe`, and the
 installers are under `src-tauri/target/release/bundle/` (`nsis/` and `msi/`).
 
 GitHub Actions builds these on every push that touches `dice-tray/`
@@ -57,14 +57,11 @@ GitHub Actions builds these on every push that touches `dice-tray/`
 ## Android
 
 GitHub Actions builds an APK on every push that touches `dice-tray/`
-(workflow "Dice Tray Android build"). Download `BlackboxProtocolDiceTray.apk` from the
+(workflow "Dice Tray Android build"). Download `CindrixDiceTray.apk` from the
 run's Artifacts, copy it to the phone and open it to install (allow installs from
 that source when Android asks).
 
-By default each build is signed with a one-off key, so installing a newer build
-means uninstalling the old one first. To sign every build with the same key, add
-these repository secrets: `ANDROID_KEYSTORE_BASE64` (the .jks file, base64-encoded),
-`ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`.
+Release APK builds require a permanent signing key configured through repository secrets: `ANDROID_KEYSTORE_BASE64` (the .jks file, base64-encoded), `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. Keep the key backed up offline. The Android application identifier remains `com.blackboxprotocol.dicetray` for update compatibility. Increase the application version for subsequent releases.
 
 To build locally, install Android Studio with the SDK and NDK, set `ANDROID_HOME`
 and `NDK_HOME`, then:

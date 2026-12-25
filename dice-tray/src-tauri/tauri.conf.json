@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Blackbox Protocol Dice Tray",
-  "mainBinaryName": "blackbox-protocol-dice-tray",
-  "version": "0.1.0",
+  "productName": "Cindrix Dice Tray",
+  "mainBinaryName": "cindrix-dice-tray",
+  "version": "0.1.1",
   "identifier": "com.blackboxprotocol.dicetray",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Blackbox Protocol Dice Tray",
+        "title": "Cindrix Dice Tray",
         "width": 1000,
         "height": 700,
         "minWidth": 600,
@@ -38,7 +38,7 @@
       "icons/icon.ico"
     ],
     "category": "Game",
-    "shortDescription": "Blackbox Protocol Dice Tray",
-    "longDescription": "The dice tray for the Blackbox Protocol tabletop game: 3D physics dice with D100 and D20 support."
+    "shortDescription": "Cindrix Dice Tray",
+    "longDescription": "Standalone tabletop dice tray: 3D physics dice with D100 and D20 support."
   }
 }

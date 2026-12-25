@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * Blackbox Protocol Dice Tray: the Catalyst dice tray on its own.
+   * Cindrix Dice Tray: the Catalyst dice tray on its own.
    *
    * In Catalyst the tray floats over a workspace. Here the window is the
    * workspace: the tray opens at launch, and if it is closed a launcher brings
@@ -16,10 +16,10 @@
   });
 </script>
 
-<main class="app-backdrop" aria-label="Blackbox Protocol Dice Tray">
+<main class="app-backdrop" aria-label="Cindrix Dice Tray">
   {#if !diceTray.isOpen}
     <div class="app-launcher">
-      <h1 class="app-launcher__title">Blackbox Protocol Dice Tray</h1>
+      <h1 class="app-launcher__title">Cindrix Dice Tray</h1>
       <button type="button" class="app-launcher__open" data-testid="open-dice-tray" onclick={() => diceTray.open()}>
         <Dices size={22} aria-hidden="true" />
         <span>Open dice tray</span>
