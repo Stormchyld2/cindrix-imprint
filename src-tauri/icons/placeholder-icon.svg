@@ -1,0 +1,5 @@
+<!-- PLACEHOLDER: temporary scaffold icon, not approved Cindrix branding. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <rect width="1024" height="1024" rx="160" fill="#3a3a3a"/>
+  <path d="M312 232h400v96H572v368h140v96H312v-96h140V328H312z" fill="#fff"/>
+</svg>
