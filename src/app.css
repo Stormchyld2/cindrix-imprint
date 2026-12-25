@@ -39,3 +39,15 @@ button.danger,.icon-btn.danger:hover{border-color:var(--danger);color:var(--dang
 .app-status{display:flex;gap:16px;align-items:center}.app-status .msg{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .app-status.error .msg{color:var(--danger)}.app-status.ok .msg{color:var(--ok)}.app-status.warn .msg{color:var(--warn)}
 .cm-scroller{scrollbar-width:none}
+/* live page preview, image tools, artwork */
+.preview{display:flex;flex-direction:column;min-height:0}
+.page-host{position:relative;flex:1;min-height:0;background:#2b2f36}
+.page-info{padding:4px 12px;font-size:12px;color:var(--text-2);border-top:1px solid var(--border)}
+.seg button.active,.icon-btn.active{background:var(--selected);border-color:var(--accent);color:var(--text)}
+.image-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--bg-panel);font-size:12px}
+.image-tools strong{max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.image-tools input[type=number]{width:44px;background:var(--bg-main);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:2px}
+.image-tools .check{display:flex;align-items:center;gap:4px}
+.art-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
+.art{border:1px solid var(--border);border-radius:5px;padding:4px;cursor:grab;display:grid;gap:2px;font-size:11px;color:var(--text-2);min-width:0}
+.art img{width:100%;height:56px;object-fit:cover;border-radius:3px}.art span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

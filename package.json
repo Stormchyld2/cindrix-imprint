@@ -43,6 +43,8 @@
     "@vivliostyle/cli": "11.6.0",
     "codemirror": "^6.0.1",
     "lucide-svelte": "^0.468.0",
+    "marked": "^14.1.4",
+    "pagedjs": "^0.5.0",
     "pdfjs-dist": "^5.4.0",
     "svelte": "^5.0.0"
   }

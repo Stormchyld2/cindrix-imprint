@@ -12,7 +12,36 @@
  import {openSearchPanel} from '@codemirror/search';
  import {Heading2,Bold,Italic,List,Image as ImageIcon,Table2,Undo2,Redo2,Search} from 'lucide-svelte';
  import {buildMarkdownTable,tableInsertion,clampTable,TABLE_LIMITS} from '../lib/markdown-table';
- let {value,mode,disabled,onchange}:{value:string;mode:'Markdown'|'CSS';disabled:boolean;onchange:(v:string)=>void}=$props();
+ let {value,mode,disabled,onchange,oncursor,importImages}:{value:string;mode:'Markdown'|'CSS';disabled:boolean;onchange:(v:string)=>void;oncursor?:(line:number)=>void;importImages?:(files:File[])=>Promise<string[]>}=$props();
+ // Used by the page preview (bidirectional editing) through bind:this.
+ export function revealLine(line:number){
+   if(!view)return;const n=Math.max(1,Math.min(line,view.state.doc.lines));const l=view.state.doc.line(n);
+   view.dispatch({selection:{anchor:l.from},effects:EditorView.scrollIntoView(l.from,{y:'center'})});view.focus();
+ }
+ export function lineText(line:number):string|null{if(!view||line<1||line>view.state.doc.lines)return null;return view.state.doc.line(line).text;}
+ export function replaceLine(line:number,text:string){
+   if(!view||line<1||line>view.state.doc.lines)return;const l=view.state.doc.line(line);
+   if(l.text!==text)view.dispatch({changes:{from:l.from,to:l.to,insert:text}});
+ }
+ function imageMarkdown(path:string){const name=path.split('/').at(-1)!.replace(/\.[^.]+$/,'');return `![${name}](${path})`;}
+ function insertImages(paths:string[],pos:number){
+   if(!view||!paths.length)return;const text=paths.map(imageMarkdown).join('\n\n');
+   const doc=view.state.doc;const before=pos>0&&doc.sliceString(pos-1,pos)!=='\n'?'\n\n':'';
+   view.dispatch({changes:{from:pos,insert:before+text+'\n\n'},selection:{anchor:pos+before.length+text.length}});view.focus();
+ }
+ const drops=EditorView.domEventHandlers({
+   dragover(e){const t=e.dataTransfer;if(t&&(t.types.includes('Files')||t.types.includes('text/x-imprint-artwork'))){e.preventDefault();return true;}return false;},
+   drop(e,v){
+     const t=e.dataTransfer;if(!t||disabled||mode!=='Markdown')return false;
+     const pos=v.posAtCoords({x:e.clientX,y:e.clientY})??v.state.selection.main.head;
+     const art=t.getData('text/x-imprint-artwork');
+     if(art){e.preventDefault();insertImages([art],pos);return true;}
+     const files=[...t.files].filter(f=>/^image\//.test(f.type)||/\.(png|jpe?g|gif|webp|svg)$/i.test(f.name));
+     if(files.length&&importImages){e.preventDefault();void importImages(files).then(paths=>insertImages(paths,pos));return true;}
+     return false;
+   },
+ });
+ let lastLine=0;
  let host:HTMLDivElement;
  let view:EditorView|undefined;
  const readOnly=new Compartment();
@@ -29,9 +58,9 @@
    '.cm-searchMatch':{backgroundColor:'var(--selected)',outline:'1px solid var(--accent)'},
    '.cm-searchMatch-selected':{backgroundColor:'var(--accent)'},
  },{dark:true});
- const headingStyle=syntaxHighlighting(HighlightStyle.define([{tag:tags.heading,color:'var(--accent-hover)',fontWeight:'bold'}]));
+ const headingStyle=syntaxHighlighting(HighlightStyle.define([{tag:[tags.heading,tags.heading1,tags.heading2,tags.heading3,tags.heading4],color:'var(--accent-hover)',fontWeight:'bold'}]));
  onMount(()=>{
-   view=new EditorView({parent:host,state:EditorState.create({doc:value,extensions:[basicSetup,oneDark,appearance,headingStyle,mode==='CSS'?css():markdown(),EditorView.lineWrapping,readOnly.of([EditorState.readOnly.of(disabled),EditorView.editable.of(!disabled)]),EditorView.updateListener.of(u=>{if(u.docChanged && u.state.doc.toString()!==value) onchange(u.state.doc.toString());})]})});
+   view=new EditorView({parent:host,state:EditorState.create({doc:value,extensions:[basicSetup,oneDark,appearance,headingStyle,mode==='CSS'?css():markdown(),EditorView.lineWrapping,drops,readOnly.of([EditorState.readOnly.of(disabled),EditorView.editable.of(!disabled)]),EditorView.updateListener.of(u=>{if(oncursor&&u.selectionSet&&!u.docChanged){const ln=u.state.doc.lineAt(u.state.selection.main.head).number;if(ln!==lastLine){lastLine=ln;oncursor(ln);}}if(u.docChanged && u.state.doc.toString()!==value) onchange(u.state.doc.toString());})]})});
    return ()=>{view?.destroy();view=undefined;};
  });
  $effect(()=>{const next=value;if(view && view.state.doc.toString()!==next) view.dispatch({changes:{from:0,to:view.state.doc.length,insert:next}});});

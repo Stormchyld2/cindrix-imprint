@@ -6,9 +6,13 @@
   import reference from '../prototype/manuscript/reference.md?raw';
   import css from '../prototype/book.css?raw';
 
-  import { LayoutDashboard, BookOpen, FolderOpen, Plus, LibraryBig, PanelLeft, PanelRight, Save, SaveAll, FileDown, RefreshCw, FileText, Layers, ChevronRight, FilePlus, FolderPlus, Pencil, ArrowUp, ArrowDown, Trash2, GripVertical, TriangleAlert } from 'lucide-svelte';
+  import { RotateCw, LayoutDashboard, BookOpen, FolderOpen, Plus, LibraryBig, PanelLeft, PanelRight, Save, SaveAll, FileDown, RefreshCw, FileText, Layers, ChevronRight, FilePlus, FolderPlus, Pencil, ArrowUp, ArrowDown, Trash2, GripVertical, TriangleAlert } from 'lucide-svelte';
   import SourceEditor from './components/SourceEditor.svelte';
   import PdfViewer from './components/PdfViewer.svelte';
+  import { renderDocument } from './lib/markdown-render';
+  import { parseAttrs, updateImageInLine, locateImage, type ImageAttrs } from './lib/image-attrs';
+  import { PreviewScheduler, type ClickInfo } from './lib/preview-client';
+  import { tick } from 'svelte';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
@@ -171,7 +175,7 @@
     if (!root || saving || busy) return;
     const known = [{ path: 'book.json', expected: manifest }, ...book.sections.map((s, i) => ({ path: s.path, expected: disk[i] })), { path: book.css, expected: diskCss }];
     let changed: string[];
-    try { changed = await invoke<string[]>('external_changes', { root, known }); } catch { return; }
+    try { changed = (await invoke<string[]>('external_changes', { root, known })) ?? []; } catch { return; }
     for (const path of changed) {
       if (path === 'book.json') { manifestChanged = true; continue; }
       const index = path === book.css ? -1 : book.sections.findIndex(s => s.path === path);
@@ -285,6 +289,80 @@
     catch (error) { say(String(error), 'error'); } finally { busy = false; }
   }
 
+  // ---- live page preview (derived from the Markdown drafts; never edited directly) ------------------------------
+  let previewMode = $state<'pages'|'pdf'>('pages');
+  let previewHost = $state<HTMLDivElement>();
+  let scheduler: PreviewScheduler | undefined;
+  let pageInfo = $state('');
+  let imageUrls = $state<Record<string,string>>({});
+  let artwork = $state<string[]>([]);
+  let editors = $state<Record<number, SourceEditor | undefined>>({});
+  const loadingImages = new Set<string>();
+  const rootRelative = (p:string) => p.replace(/^(\.\.?\/)+/, '');
+  function resolveImage(path:string) {
+    const key = rootRelative(path);
+    if (imageUrls[key]) return imageUrls[key];
+    if (root && !loadingImages.has(key) && key.startsWith('artwork/')) {
+      loadingImages.add(key);
+      invoke<number[]>('read_artwork', { root, path: key }).then(bytes => {
+        const ext = key.split('.').at(-1)!.toLowerCase();
+        const type = ext === 'svg' ? 'image/svg+xml' : `image/${ext === 'jpg' ? 'jpeg' : ext}`;
+        imageUrls[key] = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type }));
+      }).catch(() => { loadingImages.delete(key); });
+    }
+    return imageUrls[key] ?? '';
+  }
+  async function loadArtwork() { artwork = root ? (await invoke<string[]>('list_artwork', { root }).catch(() => [])) ?? [] : []; }
+  $effect(() => { void root; imageUrls = {}; loadingImages.clear(); void loadArtwork(); });
+  function bookBody() {
+    return book.sections.map((_, i) => `<section data-doc="${i}">${renderDocument(drafts[i] ?? '', resolveImage)}</section>`).join('\n');
+  }
+  $effect(() => {
+    if (!previewHost || view !== 'workspace' || !preview || previewMode !== 'pages') return;
+    if (!scheduler) scheduler = new PreviewScheduler(previewHost, i => { pageInfo = i.error ? `Preview error: ${i.error}` : `${i.pages} page${i.pages === 1 ? '' : 's'} · rendered in ${i.renderMs} ms`; }, onPageClick);
+    void imageUrls; void session;
+    scheduler.request(bookBody(), stylesheet);
+  });
+  $effect(() => () => { scheduler?.destroy(); scheduler = undefined; });
+  let imageSel = $state<null|{doc:number;line:number;index:number;path:string;attrs:ImageAttrs}>(null);
+  function imageLocation(sel:{doc:number;line:number;index:number}) {
+    const ed = editors[sel.doc]; if (!ed) return null;
+    const lines: string[] = []; for (let n = 1; ; n++) { const t = ed.lineText(n); if (t === null) break; lines.push(t); }
+    const hit = locateImage(lines, sel.line - 1, sel.index); return hit ? { ed, text: lines[hit.line], line: hit.line + 1, nth: hit.nth } : null;
+  }
+  async function onPageClick(c: ClickInfo) {
+    if (c.doc >= book.sections.length) return;
+    selectDocument(c.doc); await tick();
+    editors[c.doc]?.revealLine(c.line);
+    if (c.image) {
+      const found = imageLocation({ doc: c.doc, line: c.line, index: c.image.index });
+      const m = found && [...found.text.matchAll(/!\[[^\]]*\]\([^)\s]+\)(?:\{([^}]*)\})?/g)][found.nth];
+      imageSel = { doc: c.doc, line: c.line, index: c.image.index, path: c.image.path, attrs: parseAttrs(m?.[1] ?? '') };
+    } else imageSel = null;
+  }
+  function changeImage(change:(a:ImageAttrs)=>ImageAttrs) {
+    if (!imageSel) return;
+    const found = imageLocation(imageSel); if (!found) { say('Could not find that image in the Markdown any more.', 'warn'); imageSel = null; return; }
+    found.ed.replaceLine(found.line, updateImageInLine(found.text, found.nth, change));
+    imageSel = { ...imageSel, attrs: change(imageSel.attrs) };
+  }
+  let cursorTimer: number | undefined;
+  function cursorMoved(doc:number, line:number) {
+    clearTimeout(cursorTimer);
+    cursorTimer = window.setTimeout(() => { if (previewMode === 'pages' && preview) void scheduler?.reveal({ doc, line }); }, 200);
+  }
+  async function importImages(files: File[]): Promise<string[]> {
+    if (!root) { say('Open or create a book before adding images.', 'warn'); return []; }
+    const paths: string[] = [];
+    for (const f of files) {
+      if (f.size > 20 * 1024 * 1024) { say(`${f.name} is larger than 20 MB and was skipped.`, 'warn'); continue; }
+      try { paths.push(await invoke<string>('import_image', { root, name: f.name, bytes: Array.from(new Uint8Array(await f.arrayBuffer())) })); }
+      catch (error) { say(String(error), 'error'); }
+    }
+    if (paths.length) { say(`Copied into the book: ${paths.join(', ')} (the original files are unchanged).`, 'ok'); void loadArtwork(); }
+    return paths;
+  }
+
   onMount(() => {
     void invoke<string|null>('bundled_engine').then(result => {
       engineReady=!!result;engineStatus=result?'PDF engine found':'Live preview and PDF export are not available in this development build (no rendering engine is bundled).';
@@ -347,7 +425,7 @@
     <button class:active={view==='workspace'} onclick={()=>view='workspace'}><BookOpen size={17}/> Workspace</button>
     <button class:active={view==='publish'} onclick={()=>view='publish'}><Layers size={17}/> Publishing</button>
   </nav>
-  <div class="header-status"><span class:ready={engineReady} class="dot"></span>{engineReady?'Engine Ready':'Engine Offline'}</div>
+  <div class="header-status"><span class:ready={engineReady} class="dot"></span>{engineReady?'PDF export ready':'PDF export unavailable'}</div>
 </header>
 {#if creating}
   <section class="new-book" aria-label="Create book">
@@ -445,6 +523,10 @@
         </li>
       {/each}
       </ul>
+      <div class="section-label">ARTWORK</div>
+      {#if !root}<p class="muted">Open a book to use artwork.</p>
+      {:else if !artwork.length}<p class="muted">Drop images onto the editor to copy them into artwork/.</p>
+      {:else}<div class="art-grid">{#each artwork as path (path)}{@const url=resolveImage(path)}<div class="art" draggable="true" title={`${path} - drag into the editor`} ondragstart={(e)=>{e.dataTransfer?.setData('text/x-imprint-artwork',path);e.dataTransfer?.setData('text/plain',path);}}>{#if url}<img src={url} alt={path.split('/').at(-1)}>{/if}<span>{path.split('/').at(-1)}</span></div>{/each}</div>{/if}
       <div class="section-label">PRESENTATION</div>
       <button class="tree" class:active={tab === 'CSS'} onclick={() => selectDocument(-1)}>◈ Book stylesheet{#if documentDirty(-1)}<span class="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes">●</span>{/if}</button>
       <p class="muted">{root || "Bundled sample · open a book folder"}</p>
@@ -466,7 +548,7 @@
     {#key session}
       {#each book.sections as section,index (section.path)}
         <div class="editor-slot" hidden={tab!=='Markdown'||selected!==index}>
-          <SourceEditor mode="Markdown" value={drafts[index]} disabled={false} onchange={value=>drafts[index]=value}/>
+          <SourceEditor bind:this={editors[index]} mode="Markdown" value={drafts[index]} disabled={false} onchange={value=>drafts[index]=value} oncursor={line=>{if(selected===index&&tab==='Markdown')cursorMoved(index,line);}} {importImages}/>
         </div>
       {/each}
       <div class="editor-slot" hidden={tab!=='CSS'}><SourceEditor mode="CSS" value={stylesheet} disabled={false} onchange={value=>stylesheet=value}/></div>
@@ -475,11 +557,35 @@
   </main>
   {#if preview}
     <aside class="preview">
-      <div class="panel-header"><div><small>PUBLICATION</small><h2>PDF viewer</h2></div>{#if engineReady}<label class="auto-refresh"><input type="checkbox" bind:checked={autoRefresh}/> Auto refresh</label>{/if}<button disabled={busy||!engineReady} title={engineReady?'':'Preview is unavailable in this development build'} onclick={()=>render(false)}>Refresh</button><button disabled={busy} onclick={testViewer}>Test viewer</button><label class="file-button">Open PDF<input type="file" accept="application/pdf" onchange={openPdf}></label></div>
-      {#if pdfData}
+      <div class="panel-header"><div><small>PUBLICATION</small><h2>{previewMode==='pages'?'Page preview':'PDF viewer'}</h2></div>
+        <div class="toolbar seg" role="tablist" aria-label="Preview mode">
+          <button role="tab" aria-selected={previewMode==='pages'} class:active={previewMode==='pages'} onclick={()=>previewMode='pages'}>Pages</button>
+          <button role="tab" aria-selected={previewMode==='pdf'} class:active={previewMode==='pdf'} onclick={()=>previewMode='pdf'}>PDF viewer</button>
+        </div>
+        {#if previewMode==='pdf'}<button disabled={busy} onclick={testViewer}>Test viewer</button><label class="file-button">Open PDF<input type="file" accept="application/pdf" onchange={openPdf}></label>{/if}
+      </div>
+      {#if previewMode==='pages'}
+        {#if imageSel}
+          <div class="image-tools" role="group" aria-label="Image tools">
+            <strong title={imageSel.path}>{imageSel.path.split('/').at(-1)}</strong>
+            <label>Width <input type="range" min="10" max="100" step="5" value={imageSel.attrs.width ?? 100} oninput={(e)=>changeImage(a=>({...a,width:Number(e.currentTarget.value)}))}> {imageSel.attrs.width ?? 100}%</label>
+            <span class="toolbar">
+              {#each ['left','center','right','none'] as al}<button class="icon-btn" class:active={(imageSel.attrs.align ?? 'none')===al} title={`Align ${al}`} aria-label={`Align ${al}`} onclick={()=>changeImage(a=>({...a,align:al as ImageAttrs['align']}))}>{al==='left'?'⟸':al==='right'?'⟹':al==='center'?'⟺':'∅'}</button>{/each}
+              <label class="check"><input type="checkbox" checked={imageSel.attrs.wrap!==false} onchange={(e)=>changeImage(a=>({...a,wrap:e.currentTarget.checked}))}> Wrap text</label>
+              <button class="icon-btn" title="Rotate 90°" aria-label="Rotate 90 degrees" onclick={()=>changeImage(a=>({...a,rotate:(((a.rotate??0)+90)%360) as 0}))}><RotateCw size={14}/></button>
+            </span>
+            <span class="toolbar crop">Crop %
+              {#each ['top','right','bottom','left'] as side, k}<label>{side[0].toUpperCase()}<input type="number" min="0" max="80" value={(imageSel.attrs.crop??[0,0,0,0])[k]} onchange={(e)=>changeImage(a=>{const c=[...(a.crop??[0,0,0,0])] as [number,number,number,number];c[k]=Math.max(0,Math.min(80,Number(e.currentTarget.value)||0));return {...a,crop:c};})}></label>{/each}
+            </span>
+            <button onclick={()=>changeImage(()=>({}))}>Reset</button><button onclick={()=>imageSel=null}>Close</button>
+          </div>
+        {/if}
+        <div class="page-host" bind:this={previewHost}></div>
+        <div class="page-info" role="status">{pageInfo || 'Pages update as you type. PDF export is not available in this development build.'}</div>
+      {:else if pdfData}
         {#key pdfData}<PdfViewer data={pdfData}/>{/key}
       {:else}
-        <div class="preview-empty"><div class="paper"><span>IMPRINT</span><strong>PUBLICATION<br>PREVIEW</strong><hr><p>Open an existing PDF to inspect its pages.</p></div><p class="banner warn">{engineReady?engineStatus:'Live preview and PDF export are not available in this development build. You can still open an existing PDF here.'}</p></div>
+        <div class="preview-empty"><div class="paper"><span>IMPRINT</span><strong>PDF<br>VIEWER</strong><hr><p>Open an existing PDF to inspect its pages.</p></div><p class="banner warn">PDF export is not available in this development build. The Pages tab shows a live preview of your manuscript.</p></div>
       {/if}
     </aside>
   {/if}

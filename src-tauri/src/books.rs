@@ -368,6 +368,55 @@ pub fn sample_pdf() -> Result<Vec<u8>,String> {
     let exe=std::env::current_exe().map_err(|e|e.to_string())?;
     fs::read(exe.parent().ok_or("Missing executable parent")?.join("engine/reference.pdf")).map_err(|e|format!("Reference PDF unavailable: {e}"))
 }
+
+const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
+fn is_image(name: &str) -> bool { Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str())) }
+/// Copies dropped image bytes into the book's `artwork/` folder and returns the book-relative path. Never overwrites an existing file.
+pub fn import_image_inner(root: &str, name: &str, bytes: &[u8]) -> Result<String, String> {
+    let root = Path::new(root).canonicalize().map_err(|e| e.to_string())?;
+    read_book(&root)?;
+    let clean: String = Path::new(name).file_name().and_then(|n| n.to_str()).unwrap_or("").chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '-' }).collect();
+    if clean.is_empty() || !is_image(&clean) { return Err(format!("Not a supported image file: {name}. Use PNG, JPEG, GIF, WebP or SVG.")); }
+    if bytes.is_empty() || bytes.len() > 50 * 1024 * 1024 { return Err("Image is empty or larger than 50 MB.".into()); }
+    let dir = root.join("artwork");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stem = Path::new(&clean).file_stem().and_then(|s| s.to_str()).unwrap_or("image").to_string();
+    let ext = Path::new(&clean).extension().and_then(|s| s.to_str()).unwrap_or("png").to_string();
+    for n in 0..1000 {
+        let candidate = if n == 0 { clean.clone() } else { format!("{stem}-{n}.{ext}") };
+        let target = dir.join(&candidate);
+        match fs::OpenOptions::new().write(true).create_new(true).open(&target) {
+            Ok(mut f) => { f.write_all(bytes).and_then(|_| f.sync_all()).map_err(|e| e.to_string())?; return Ok(format!("artwork/{candidate}")); }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("Could not find a free file name in artwork/.".into())
+}
+#[tauri::command]
+pub fn import_image(root: String, name: String, bytes: Vec<u8>) -> Result<String, String> { import_image_inner(&root, &name, &bytes) }
+fn collect_images(dir: &Path, root: &Path, out: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() { collect_images(&path, root, out); }
+        else if path.file_name().and_then(|n| n.to_str()).is_some_and(is_image) {
+            if let Ok(rel) = path.strip_prefix(root) { out.push(rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/")); }
+        }
+    }
+}
+#[tauri::command]
+pub fn list_artwork(root: String) -> Result<Vec<String>, String> {
+    let root = Path::new(&root).canonicalize().map_err(|e| e.to_string())?;
+    let mut out = vec![]; collect_images(&root.join("artwork"), &root, &mut out); out.sort(); Ok(out)
+}
+/// Reads an image under `artwork/` so the page preview can show it. Read only.
+#[tauri::command]
+pub fn read_artwork(root: String, path: String) -> Result<Vec<u8>, String> {
+    let root = Path::new(&root).canonicalize().map_err(|e| e.to_string())?;
+    if !path.starts_with("artwork/") || !is_image(&path) { return Err(format!("Not an artwork image: {path}")); }
+    fs::read(resolve(&root, &path)?).map_err(|e| format!("Could not read {path}: {e}"))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -493,6 +542,19 @@ mod tests {
         let result = save_source_inner(&book.root, &section, &book.drafts[1], "# While open\n");
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(fs::read_to_string(&file).unwrap(), "# While open\n");
+    }
+    #[test] fn images_are_copied_into_artwork_never_overwritten_and_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = sample(dir.path());
+        let a = import_image_inner(&book.root, "My Map.png", &[1, 2, 3]).unwrap();
+        let b = import_image_inner(&book.root, "My Map.png", &[9, 9]).unwrap();
+        assert_eq!(a, "artwork/My-Map.png"); assert_eq!(b, "artwork/My-Map-1.png");
+        assert_eq!(read_artwork(book.root.clone(), a.clone()).unwrap(), vec![1, 2, 3]);
+        let mut both = vec![a, b]; both.sort(); assert_eq!(list_artwork(book.root.clone()).unwrap(), both);
+        assert!(import_image_inner(&book.root, "notes.txt", &[1]).is_err());
+        assert!(import_image_inner(&book.root, "../evil.png", &[1]).unwrap().starts_with("artwork/evil"));
+        assert!(read_artwork(book.root.clone(), "book.json".into()).is_err());
+        assert!(read_artwork(book.root.clone(), "artwork/../book.json".into()).is_err());
     }
     #[test] fn save_rejects_paths_outside_the_manifest() {
         let dir = tempfile::tempdir().unwrap();
