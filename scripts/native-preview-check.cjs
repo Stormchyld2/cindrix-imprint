@@ -89,7 +89,7 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
   check('Fit Page fits page dimensions', await (await frame()).evaluate(() => {const r=document.querySelector('.pagedjs_page').getBoundingClientRect();return r.width<=innerWidth+1 && r.height<=innerHeight+1;}));
   await page.getByLabel('Page zoom', {exact:true}).selectOption('100');
   await page.waitForTimeout(300);
-  check('manual zoom applies', await (await frame()).evaluate(() => Number(getComputedStyle(document.querySelector('.pagedjs_pages')).zoom)===1));
+  check('manual zoom applies', await (await frame()).evaluate(() => Number(document.querySelector('.pagedjs_pages').dataset.scale)===1));
   await page.getByRole('button', {name:'Fit Width',exact:true}).click();
   await page.getByRole('tab', {name:'PDF viewer'}).click();
   await page.getByRole('tab', {name:'Pages'}).click();

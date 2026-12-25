@@ -56,7 +56,7 @@ test("moving an image keeps it and everything else", () => {
 });
 test("fixed-page anchor, spacing and manual page breaks", () => {
   const html = renderDocument("A\n\n\\pagebreak\n\nB ![m](artwork/m.png){width=50 page=5 x=20 y=30 space=12}\n");
-  expect(html).toContain("break-after:page");
+  expect(html).toContain('class="page-break"'); // the rule itself lives in the engine stylesheet: Paged.js ignores inline break styles
   expect(html).toContain('data-fixed-page="5"');
   expect(html).toContain("position:absolute");
   expect(html).toContain("left:20%");
@@ -84,7 +84,7 @@ test("Homebrewery-style blocks, spans, tables, definition lists and column break
   expect(html).toContain("<table");
   expect(html).toContain('<div class="blank">');
   expect(renderDocument("{{x,background:url(http://evil/a.png) hi}}")).not.toContain("url(");
-  expect(renderDocument("A\n\n\\page\n\nB")).toContain("break-after:page");
+  expect(renderDocument("A\n\n\\page\n\nB")).toContain('class="page-break"');
 });
 
 import { snippetInsertion, MARKDOWN_SNIPPETS, CSS_SNIPPETS } from "../src/lib/snippets";
@@ -105,7 +105,7 @@ test("image syntax and break directives inside code stay literal; ordinary image
   expect(html).toContain("\\pagebreak\n\\column");
   expect(html).toContain('data-path="artwork/a.png"');
   expect(html).toContain('data-path="artwork/b.png"');
-  expect((html.match(/break-after:page/g) ?? []).length).toBe(1); // only the real directive
-  expect(html).not.toContain("break-after:column");
+  expect((html.match(/class="page-break"/g) ?? []).length).toBe(1); // only the real directive
+  expect(html).not.toContain('class="column-break"');
   expect(renderDocument("```\n![u](u.png)\n")).not.toContain("<img"); // unclosed fence
 });

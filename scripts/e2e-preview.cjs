@@ -111,7 +111,7 @@ if (process.env.PROBE) { const [para, attrs] = process.env.PROBE.split('|'); con
   s = await snapshot(); all = verify('undo restores the image', s, base) && s.imgPage > 0 && all;
   // 6. edit a paragraph on the page itself: double-click, type; the Markdown changes and the pages follow
   await frame().evaluate(() => document.querySelectorAll('.pagedjs_page')[2].scrollIntoView({ block: 'center' }));
-  const para = await frame().evaluate(() => { const e = document.querySelectorAll('.pagedjs_page')[2].querySelector('.pagedjs_page_content p[data-src]'); const r = e.getBoundingClientRect(); return { x: r.left + 30, y: r.top + 8 }; });
+  const para = await frame().evaluate(() => { const e = [...document.querySelectorAll('.pagedjs_page')[2].querySelectorAll('.pagedjs_page_content p[data-src]')].find((p) => { const q = p.getBoundingClientRect(); return q.top > 20 && q.bottom < innerHeight - 20; }); const r = e.getBoundingClientRect(); return { x: r.left + 30, y: r.top + 8 }; });
   f = await fb(); await page.mouse.dblclick(f.x + para.x, f.y + para.y);
   await page.locator('.block-edit textarea').waitFor({ timeout: 5000 });
   await page.locator('.block-edit textarea').press('Control+End'); await page.keyboard.type(' ONPAGEEDIT');

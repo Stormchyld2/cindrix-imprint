@@ -3,9 +3,9 @@ use std::{fs, io::Write, path::{Path, PathBuf, Component}, collections::HashSet}
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all="camelCase")]
-struct Book { schema_version: u32, id: String, title: String, css: String, sections: Vec<Section> }
+struct Book { schema_version: u32, id: String, title: String, css: String, sections: Vec<Section>, #[serde(default)] layout: Option<serde_json::Value>, #[serde(default)] stylesheet: Option<serde_json::Value> }
 #[derive(Deserialize, Serialize)]
-struct Section { path: String, r#type: String, #[serde(default)] title: Option<String> }
+struct Section { path: String, r#type: String, #[serde(default)] title: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] columns: Option<u8>, #[serde(default, skip_serializing_if = "Option::is_none")] start: Option<String> }
 #[derive(Serialize)]
 pub struct Loaded { book: Book, drafts: Vec<String>, stylesheet: String, root: String, manifest: String }
 
@@ -204,6 +204,53 @@ pub fn manage_section(root: String, expected: String, action: String, index: usi
     load(&root)
 }
 
+// ---- layout and stylesheet choice in book.json; everything else in the manifest is kept as it is -----------------------
+fn valid_gap(g: &str) -> bool { let t = g.trim_end_matches(|c: char| c.is_ascii_alphabetic()); let u = &g[t.len()..]; !t.is_empty() && t.parse::<f64>().is_ok_and(|n| (0.0..=5.0).contains(&n) || u == "px") && ["in","pt","mm","cm","px","em"].contains(&u) }
+/// Validates and applies a patch with `layout`, `stylesheet` and `sections` ([{index, columns, start}]) to the manifest.
+pub fn update_manifest_inner(root: &str, expected: &str, patch: &serde_json::Value) -> Result<Loaded, String> {
+    let root = Path::new(root).canonicalize().map_err(|e| e.to_string())?;
+    let book = read_book(&root)?;
+    let file = resolve(&root, "book.json")?;
+    let original = fs::read_to_string(&file).map_err(|e| e.to_string())?;
+    if original != expected { return Err("Manifest changed externally; reopen book.".into()); }
+    let mut manifest: serde_json::Value = serde_json::from_str(&original).map_err(|e| e.to_string())?;
+    if let Some(l) = patch.get("layout") {
+        let columns = l["columns"].as_u64().unwrap_or(1);
+        let gap = l["columnGap"].as_str().unwrap_or("0.3in");
+        let start = l["chapterStart"].as_str().unwrap_or("page");
+        if !(columns == 1 || columns == 2) || !valid_gap(gap) || !(start == "page" || start == "continuous") { return Err("Invalid layout".into()); }
+        manifest["layout"] = serde_json::json!({"columns":columns,"columnGap":gap,"columnRule":l["columnRule"].as_bool().unwrap_or(false),"chapterStart":start});
+    }
+    if let Some(c) = patch.get("stylesheet") {
+        if c.is_null() || c.as_str() == Some("default") { manifest["stylesheet"] = serde_json::json!("default"); }
+        else if let Some(name) = c["library"].as_str() {
+            if name.is_empty() || name.len() > 120 || name.contains(['/', '\\']) || !name.to_ascii_lowercase().ends_with(".css") { return Err("Invalid stylesheet name".into()); }
+            manifest["stylesheet"] = serde_json::json!({"library": name});
+        } else { return Err("Invalid stylesheet choice".into()); }
+    }
+    if let Some(list) = patch.get("sections").and_then(|v| v.as_array()) {
+        for item in list {
+            let i = item["index"].as_u64().ok_or("Invalid section index")? as usize;
+            if i >= book.sections.len() { return Err("Invalid section index".into()); }
+            let section = manifest["sections"][i].as_object_mut().ok_or("Invalid sections")?;
+            match item["columns"].as_u64() { Some(1) | Some(2) => { section.insert("columns".into(), item["columns"].clone()); }, None => { section.remove("columns"); }, _ => return Err("Invalid columns".into()) }
+            match item["start"].as_str() { Some(s @ ("page" | "continuous")) => { section.insert("start".into(), serde_json::json!(s)); }, None | Some("default") => { section.remove("start"); }, _ => return Err("Invalid chapter start".into()) }
+        }
+    }
+    let mut temp = tempfile::NamedTempFile::new_in(file.parent().ok_or("Missing parent")?).map_err(|e| e.to_string())?;
+    serde_json::to_writer_pretty(&mut temp, &manifest).map_err(|e| e.to_string())?;
+    temp.write_all(b"\n").map_err(|e| e.to_string())?;
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    if fs::read_to_string(&file).map_err(|e| e.to_string())? != original { return Err("Manifest changed during edit".into()); }
+    if let Err(first) = temp.persist(&file) {
+        let mut target = fs::OpenOptions::new().write(true).truncate(true).open(&file).map_err(|e| format!("{} (and in place: {e})", first.error))?;
+        target.write_all(&serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?).and_then(|_| target.write_all(b"\n")).map_err(|e| e.to_string())?;
+    }
+    load(&root)
+}
+#[tauri::command]
+pub fn update_manifest(root: String, expected: String, patch: serde_json::Value) -> Result<Loaded, String> { update_manifest_inner(&root, &expected, &patch) }
+
 // ---- renaming a chapter's display title together with its Markdown file ---------------------------------------------
 const RESERVED: [&str; 22] = ["con","prn","aux","nul","com1","com2","com3","com4","com5","com6","com7","com8","com9","lpt1","lpt2","lpt3","lpt4","lpt5","lpt6","lpt7","lpt8","lpt9"];
 /// A safe file stem from a title: ASCII letters and digits, lower case, words joined by '-'. Windows device names get a leading '_'.
@@ -373,12 +420,12 @@ pub fn open_library_book(root:String, book_root:String) -> Result<Loaded,String>
 // ---- Remembered library location: an ordinary settings.json file in the app's config folder. ----
 #[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-struct Settings { #[serde(default)] library_root: Option<String> }
+pub struct Settings { #[serde(default)] library_root: Option<String>, #[serde(default)] stylesheet_dir: Option<String>, #[serde(default)] default_layout: Option<serde_json::Value> }
 fn settings_file(dir: &Path) -> PathBuf { dir.join("settings.json") }
-fn read_settings(dir: &Path) -> Settings {
+pub fn read_settings(dir: &Path) -> Settings {
     fs::read_to_string(settings_file(dir)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
-fn write_settings(dir: &Path, settings: &Settings) -> Result<(), String> {
+pub fn write_settings(dir: &Path, settings: &Settings) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
     serde_json::to_writer_pretty(&mut temp, settings).map_err(|e| e.to_string())?;
@@ -394,10 +441,10 @@ pub fn load_remembered_library(dir: &Path) -> Result<Option<Library>, String> {
 }
 pub fn remember_library(dir: &Path, root: &Path) -> Result<Library, String> {
     let library = scan_library(root)?;
-    write_settings(dir, &Settings { library_root: Some(library.root.clone()) })?;
+    let mut settings = read_settings(dir); settings.library_root = Some(library.root.clone()); write_settings(dir, &settings)?;
     Ok(library)
 }
-fn config_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub fn config_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     use tauri::Manager;
     app.path().app_config_dir().map_err(|e| e.to_string())
 }
@@ -718,5 +765,27 @@ mod tests {
         assert_eq!(again.books[0].title, "Alpha");
         drop(books);
         assert!(load_remembered_library(config.path()).is_err(), "a vanished folder is reported, not ignored");
+    }
+    #[test] fn layout_and_stylesheet_choice_are_validated_and_keep_other_manifest_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = create_package(dir.path(), "Layout", "Author", "starter", "letter").unwrap();
+        let loaded = update_manifest_inner(&book.root, &book.manifest, &serde_json::json!({"layout":{"columns":2,"columnGap":"0.25in","columnRule":true,"chapterStart":"continuous"},"stylesheet":{"library":"rules.css"},"sections":[{"index":1,"columns":1,"start":"page"}]})).unwrap();
+        let on_disk: serde_json::Value = serde_json::from_str(&loaded.manifest).unwrap();
+        assert_eq!(on_disk["layout"]["columns"], 2);
+        assert_eq!(on_disk["layout"]["chapterStart"], "continuous");
+        assert_eq!(on_disk["stylesheet"]["library"], "rules.css");
+        assert_eq!(on_disk["sections"][1]["columns"], 1);
+        assert_eq!(on_disk["author"], "Author", "unrelated manifest fields are kept");
+        // invalid values are rejected and change nothing
+        for bad in [serde_json::json!({"layout":{"columns":3}}), serde_json::json!({"layout":{"columns":2,"columnGap":"url(x)"}}), serde_json::json!({"stylesheet":{"library":"../x.css"}}), serde_json::json!({"stylesheet":{"library":"x.txt"}}), serde_json::json!({"sections":[{"index":99,"columns":1}]})] {
+            assert!(update_manifest_inner(&loaded.root, &loaded.manifest, &bad).is_err(), "{bad}");
+        }
+        // clearing a document override and returning to the built-in stylesheet
+        let cleared = update_manifest_inner(&loaded.root, &loaded.manifest, &serde_json::json!({"stylesheet":"default","sections":[{"index":1,"start":"default"}]})).unwrap();
+        let again: serde_json::Value = serde_json::from_str(&cleared.manifest).unwrap();
+        assert_eq!(again["stylesheet"], "default");
+        assert!(again["sections"][1].get("columns").is_none() && again["sections"][1].get("start").is_none());
+        // a stale manifest is refused
+        assert!(update_manifest_inner(&loaded.root, &loaded.manifest, &serde_json::json!({"layout":{"columns":1}})).is_err());
     }
 }

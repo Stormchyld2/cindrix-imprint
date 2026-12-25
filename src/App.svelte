@@ -6,12 +6,13 @@
   import reference from '../prototype/manuscript/reference.md?raw';
   import css from '../prototype/book.css?raw';
 
-  import { RotateCw, LayoutDashboard, BookOpen, FolderOpen, Plus, LibraryBig, PanelLeft, PanelRight, Save, SaveAll, FileDown, RefreshCw, FileText, Layers, ChevronRight, FilePlus, FolderPlus, Pencil, ArrowUp, ArrowDown, Trash2, GripVertical, TriangleAlert } from 'lucide-svelte';
+  import { RotateCw, LayoutDashboard, BookOpen, FolderOpen, Plus, LibraryBig, PanelLeft, PanelRight, Save, SaveAll, FileDown, RefreshCw, FileText, Layers, ChevronRight, FilePlus, FolderPlus, Pencil, ArrowUp, ArrowDown, Trash2, GripVertical, TriangleAlert, Settings } from 'lucide-svelte';
   import SourceEditor from './components/SourceEditor.svelte';
   import PdfViewer from './components/PdfViewer.svelte';
   import { renderDocument } from './lib/markdown-render';
   import { parseAttrs, updateImageInLine, locateImage, type ImageAttrs } from './lib/image-attrs';
   import { BLOCK_CSS } from './lib/snippets';
+  import { parseLayout, sectionClass, buildPreviewCss, type Layout, type SectionLayout } from './lib/layout';
   import { insertImage, moveImage, removeImage, imageMarkdown, blockEnd } from './lib/image-edit';
   import { PreviewScheduler, type ClickInfo, type PageAction, type Sel, type PreviewStatus } from './lib/preview-client';
   import { tick } from 'svelte';
@@ -19,13 +20,15 @@
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { detectEol, toEditorText, toDiskText, type Eol } from './lib/persistence';
-  type Book = {schemaVersion:number;id:string;title:string;css:string;sections:{path:string;type:string;title?:string|null}[]};
+  type Book = {schemaVersion:number;id:string;title:string;css:string;sections:{path:string;type:string;title?:string|null;columns?:1|2|null;start?:'page'|'continuous'|null}[];layout?:unknown;stylesheet?:unknown};
   type Loaded = {book:Book; drafts:string[]; stylesheet:string; root:string; manifest:string};
   type SaveResult = {path:string;bytes:number};
   type Library = {root:string;books:{id:string;title:string;root:string}[];warnings:string[]};
   const rawSample = [title, chapter, reference];
 
-  let book = $state<Book>(fixture);
+  let book = $state<Book>(fixture as Book);
+  let layout = $derived<Layout>(parseLayout(book.layout));
+  let sectionLayouts = $derived<SectionLayout[]>(book.sections.map(s => ({ type: s.type, columns: s.columns ?? undefined, start: s.start ?? undefined })));
   // What the editor holds (always "\n" line endings) and the baseline it is compared with to decide "dirty".
   let originals = $state(rawSample.map(toEditorText));
   let originalCss = $state(toEditorText(css));
@@ -64,7 +67,7 @@
   function docName(index:number){return index===-1?'book.css':(book.sections[index].title||book.sections[index].path.split('/').at(-1)!);}
 
   let tab = $state<'Markdown' | 'CSS'>('Markdown');
-  let view = $state<'dashboard'|'workspace'|'publish'|'library'>('dashboard');
+  let view = $state<'dashboard'|'workspace'|'publish'|'library'|'settings'>('dashboard');
   let sidebar = $state(true);
   let preview = $state(true);
   let pdfData = $state.raw<Uint8Array|null>(null);
@@ -93,6 +96,23 @@
     pdfData = null;
     renderStatus = 'Preview outdated';
   }
+
+
+  // ---- publication layout (columns, chapter starts) is stored in book.json ----------------------------------------
+  async function applyManifestPatch(patch: object, done: string) {
+    if (!root) { // the bundled sample has no folder: keep the choice in memory only
+      const p = patch as { layout?: Layout; sections?: { index: number; columns: 1|2|null; start: string|null }[] };
+      if (p.layout) book = { ...book, layout: p.layout };
+      for (const o of p.sections ?? []) book.sections[o.index] = { ...book.sections[o.index], columns: o.columns, start: (o.start === 'default' ? null : o.start) as 'page'|'continuous'|null };
+      say(done + ' (sample only; it is not saved).', 'info'); return;
+    }
+    try {
+      const result = await invoke<Loaded>('update_manifest', { root, expected: manifest, patch });
+      book = result.book; manifest = result.manifest; say(done, 'ok');
+    } catch (error) { say(`Could not save the setting: ${error}`, 'error'); }
+  }
+  function setLayout(change: Partial<Layout>) { return applyManifestPatch({ layout: { ...layout, ...change } }, 'Layout saved to book.json'); }
+  function setSectionLayout(index: number, columns: 1|2|null, start: 'page'|'continuous'|'default') { return applyManifestPatch({ sections: [{ index, columns, start }] }, 'Document layout saved to book.json'); }
 
   // ---- saving -------------------------------------------------------------------------------------------------
   type Outcome = {ok:true;name:string;path:string} | {ok:false;name:string;error:string};
@@ -317,8 +337,9 @@
   }
   async function loadArtwork() { artwork = root ? (await invoke<string[]>('list_artwork', { root }).catch(() => [])) ?? [] : []; }
   $effect(() => { void root; imageUrls = {}; loadingImages.clear(); void loadArtwork(); });
+  function previewCss() { return buildPreviewCss(layout, sectionLayouts, stylesheet, /\.callout|\.sidebar/.test(stylesheet) ? '' : BLOCK_CSS); }
   function bookBody() {
-    return book.sections.map((_, i) => `<section data-doc="${i}">${renderDocument(drafts[i] ?? '', resolveImage)}</section>`).join('\n');
+    return book.sections.map((_, i) => `<section data-doc="${i}" class="${sectionClass(layout, sectionLayouts[i])}">${renderDocument(drafts[i] ?? '', resolveImage)}</section>`).join('\n');
   }
   $effect(() => {
     const host = previewHost;
@@ -331,7 +352,7 @@
   $effect(() => {
     if (!previewHost || view !== 'workspace' || !preview || previewMode !== 'pages') return;
     void imageUrls; void session;
-    scheduler?.request(bookBody(), (/\.callout|\.sidebar/.test(stylesheet) ? '' : BLOCK_CSS) + stylesheet);
+    scheduler?.request(bookBody(), previewCss());
   });
   $effect(() => {
     if (!previewHost || view !== 'workspace' || !preview || previewMode !== 'pages') return;
@@ -342,7 +363,7 @@
     if (!preview) preview = true;
     previewMode = 'pages';
     pageInfo = 'Rendering…';
-    void tick().then(() => scheduler?.request(bookBody(), (/\.callout|\.sidebar/.test(stylesheet) ? '' : BLOCK_CSS) + stylesheet, 0));
+    void tick().then(() => scheduler?.request(bookBody(), previewCss(), 0));
   }
   let imageSel = $state<null|{doc:number;line:number;index:number;path:string;attrs:ImageAttrs}>(null);
   function imageLocation(sel:{doc:number;line:number;index:number}) {
@@ -477,6 +498,7 @@
     <button class:active={view==='library'} onclick={openLibrary}><LibraryBig size={17}/> Library</button>
     <button class:active={view==='workspace'} onclick={()=>view='workspace'}><BookOpen size={17}/> Workspace</button>
     <button class:active={view==='publish'} onclick={()=>view='publish'}><Layers size={17}/> Publishing</button>
+    <button class:active={view==='settings'} onclick={()=>view='settings'}><Settings size={17}/> Settings</button>
   </nav>
   <div class="header-status"><span class:ready={renderStatus==='Ready'||renderStatus==='Rendered'} class="dot"></span>Paged.js: {renderStatus}</div>
 </header>
@@ -527,6 +549,24 @@
       {@render librarySection()}
     </div>
   </main>
+{:else if view==='settings'}
+  <main class="dashboard"><div class="dashboard-inner"><div class="eyebrow">CONFIGURATION</div><h1>Settings</h1><p class="lede">{book.title}</p>
+  <div class="publish-grid">
+    <section><h2>Publication layout</h2><p class="muted">Saved in this publication's book.json. The preview updates at once.</p>
+      <label>Columns<select value={String(layout.columns)} onchange={(e)=>void setLayout({columns:Number(e.currentTarget.value)===2?2:1})}><option value="1">One column</option><option value="2">Two columns</option></select></label>
+      <label>Column spacing<select value={layout.columnGap} onchange={(e)=>void setLayout({columnGap:e.currentTarget.value})}>{#each ['0.15in','0.2in','0.25in','0.3in','0.4in','0.5in'] as g}<option value={g}>{g}</option>{/each}</select></label>
+      <label class="check"><input type="checkbox" checked={layout.columnRule} onchange={(e)=>void setLayout({columnRule:e.currentTarget.checked})}> Line between columns</label>
+      <label>Chapters start<select value={layout.chapterStart} onchange={(e)=>void setLayout({chapterStart:e.currentTarget.value==='continuous'?'continuous':'page'})}><option value="page">On a new page</option><option value="continuous">Directly after the previous chapter</option></select></label>
+    </section>
+    <section><h2>Documents</h2><p class="muted">Override the publication layout for one document. A one-column document in a two-column publication spans both columns.</p>
+      {#each book.sections as section, i}
+        <div class="doc-layout"><strong>{section.title || section.path.split('/').at(-1)}</strong>
+          <label>Columns<select value={String(section.columns ?? '')} onchange={(e)=>void setSectionLayout(i, e.currentTarget.value===''?null:(Number(e.currentTarget.value)===2?2:1), section.start ?? 'default')}><option value="">Publication default</option><option value="1">One column</option><option value="2">Two columns</option></select></label>
+          <label>Start<select value={section.start ?? 'default'} onchange={(e)=>void setSectionLayout(i, section.columns ?? null, e.currentTarget.value as 'page'|'continuous'|'default')}><option value="default">Publication default</option><option value="page">New page</option><option value="continuous">Continue</option></select></label>
+        </div>
+      {/each}
+    </section>
+  </div></div></main>
 {:else if view==='publish'}
   <main class="dashboard"><div class="dashboard-inner"><div class="eyebrow">OUTPUT &amp; VALIDATION</div><h1>Publishing center</h1><p class="lede">{book.title} · {book.sections.length} sections</p>
   <div class="publish-grid">

@@ -56,6 +56,7 @@ pub fn run() {
             books::create_book,
             books::manage_section,
             books::rename_section,
+            books::update_manifest,
             books::validate_book,
             books::open_library,
             books::load_library,

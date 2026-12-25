@@ -1,5 +1,6 @@
 import { Previewer } from 'pagedjs';
 import './frame.css';
+import { installColumnAwareOverflow } from './columns';
 
 // Runs inside the preview iframe. The pages are derived from the Markdown; this file only reports what the user did
 // (click, resize, move, drop, delete) to the app, which edits the Markdown. It never edits the pages as a document.
@@ -60,10 +61,16 @@ function fit() {
   if (!width || !height) return;
   const fitWidth = (window.innerWidth - 24) / width;
   const scale = typeof zoomMode === 'number' ? zoomMode / 100 : Math.min(1, fitWidth, zoomMode === 'page' ? (window.innerHeight - 28) / height : Infinity);
-  // Zoom the derived pages, not the manuscript or its paper dimensions.
-  collection.style.setProperty('zoom', String(scale), 'important');
+  // Scale with a transform, not CSS `zoom`: zoom changes layout units, so column breaks decided at 100% (a table row that
+  // just fitted at the bottom of a column) can move after scaling and leave a row outside the page. A transform leaves the
+  // layout Paged.js measured exactly as it was.
   collection.style.setProperty('width', width + 'px', 'important');
-  collection.style.setProperty('margin-inline', 'auto', 'important');
+  collection.style.setProperty('transform-origin', '0 0', 'important');
+  collection.style.setProperty('transform', scale === 1 ? 'none' : `scale(${scale})`, 'important');
+  collection.dataset.scale = String(scale);
+  collection.style.setProperty('margin-left', Math.max(0, (window.innerWidth - 24 - width * scale) / 2) + 'px', 'important');
+  collection.style.setProperty('margin-right', '0', 'important');
+  collection.style.setProperty('margin-bottom', -(1 - scale) * collection.offsetHeight + 'px', 'important');
   out.style.setProperty('min-width', Math.ceil(width * scale + 24) + 'px', 'important');
 }
 /** Fixed-page images are taken out of the text flow and placed on their page, so they overlay it and never reflow it. */
@@ -85,6 +92,7 @@ async function render(body: string, css: string, a: Pos | null, sel: Sel | null)
   const blocked = !probe.sheet; probe.remove();
   if (blocked) throw new Error("Inline styles are blocked by the Content Security Policy (style-src), so Paged.js cannot create its style sheets. Check 'security' in tauri.conf.json.");
   const previewer = new Previewer();
+  installColumnAwareOverflow(previewer);
   await previewer.preview(body, [{ 'book.css': css }], out);
   placeFixed();
   // Publication body columns/margins must not become viewport layout rules.

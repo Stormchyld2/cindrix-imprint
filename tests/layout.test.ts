@@ -1,0 +1,53 @@
+import { describe, it, expect } from 'vitest';
+import { parseLayout, DEFAULT_LAYOUT, effectiveColumns, effectiveStart, usesColumns, sectionClass, engineCss, hoistBodyColumns, buildPreviewCss } from '../src/lib/layout';
+import { renderDocument } from '../src/lib/markdown-render';
+import { parseAttrs, serializeAttrs, imageStyle } from '../src/lib/image-attrs';
+
+describe('layout settings', () => {
+  it('falls back to safe defaults for missing or invalid values', () => {
+    expect(parseLayout(undefined)).toEqual(DEFAULT_LAYOUT);
+    expect(parseLayout({ columns: 7, columnGap: 'url(x)', chapterStart: 'weird' })).toEqual(DEFAULT_LAYOUT);
+    expect(parseLayout({ columns: 2, columnGap: '0.4in', columnRule: true, chapterStart: 'continuous' })).toEqual({ columns: 2, columnGap: '0.4in', columnRule: true, chapterStart: 'continuous' });
+  });
+  it('lets a document override the publication and keeps a title page full width', () => {
+    const l = parseLayout({ columns: 2 });
+    expect(effectiveColumns(l, { type: 'chapter' })).toBe(2);
+    expect(effectiveColumns(l, { type: 'chapter', columns: 1 })).toBe(1);
+    expect(effectiveColumns(l, { type: 'title' })).toBe(1);
+    expect(effectiveStart(l, { type: 'chapter' })).toBe('page');
+    expect(effectiveStart(parseLayout({ chapterStart: 'continuous' }), { type: 'chapter' })).toBe('continuous');
+    expect(effectiveStart(parseLayout({ chapterStart: 'continuous' }), { type: 'chapter', start: 'page' })).toBe('page');
+  });
+  it('makes the page a column container only when a document uses two columns', () => {
+    const one = parseLayout({ columns: 1 }), two = parseLayout({ columns: 2 });
+    expect(usesColumns(one, [{ type: 'chapter' }])).toBe(false);
+    expect(usesColumns(one, [{ type: 'chapter' }, { type: 'chapter', columns: 2 }])).toBe(true);
+    expect(engineCss(one, [{ type: 'chapter' }])).not.toMatch(/column-count/);
+    expect(engineCss(two, [{ type: 'chapter' }])).toMatch(/\.pagedjs_page_content > div \{ column-count: 2; column-gap: 0\.3in/);
+    expect(engineCss(parseLayout({ columns: 2, columnRule: true }), [{ type: 'chapter' }])).toMatch(/column-rule/);
+  });
+  it('writes page and column breaks as rules in the stylesheet, which is where Paged.js reads them', () => {
+    const css = engineCss(DEFAULT_LAYOUT, [{ type: 'chapter' }]);
+    expect(css).toMatch(/\.page-break \{ break-after: page; \}/);
+    expect(css).toMatch(/\.column-break \{ break-after: column; \}/);
+    const html = renderDocument('One\n\n\\pagebreak\n\nTwo\n\n\\column\n\nThree');
+    expect(html).toContain('class="page-break"></div>');
+    expect(html).toContain('class="column-break"></div>');
+    expect(html).not.toMatch(/style="break-after/);
+  });
+  it('marks sections with their type, columns and start', () => {
+    expect(sectionClass(parseLayout({ columns: 2 }), { type: 'chapter', columns: 1 })).toBe('doc type-chapter cols-1 start-page');
+  });
+  it('moves column rules from body to the page flow instead of corrupting the page box', () => {
+    const out = hoistBodyColumns('body { font: 10pt serif; column-count: 2; column-gap: 0.3in; }\np { margin: 0 }');
+    expect(out).toMatch(/body \{font: 10pt serif;\}/);
+    expect(out).toMatch(/\.pagedjs_page_content > div \{ column-count: 2; column-gap: 0\.3in; column-fill: auto; \}/);
+    expect(hoistBodyColumns('p { column-count: 2 }')).toBe('p { column-count: 2 }');
+    expect(buildPreviewCss(DEFAULT_LAYOUT, [{ type: 'chapter' }], 'body{column-count:2}')).toMatch(/\.pagedjs_page_content > div \{ column-count:2; column-fill: auto; \}/);
+  });
+  it('supports a full-width image with span=all and keeps it in the Markdown attributes', () => {
+    expect(parseAttrs('width=100 span=all')).toEqual({ width: 100, span: 'all' });
+    expect(serializeAttrs({ width: 100, span: 'all' })).toBe('{width=100 span=all}');
+    expect(imageStyle({ width: 100, span: 'all' })).toMatch(/column-span:all/);
+  });
+});

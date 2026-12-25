@@ -1,6 +1,6 @@
 // Image layout lives in the Markdown itself, as trailing attributes: ![alt](artwork/a.png){width=40 align=left wrap=on rotate=90 crop=5,0,10,0}
 // Originals are never changed; crop (top,right,bottom,left, percent) and rotate are applied by CSS only.
-export interface ImageAttrs { width?: number; align?: 'left' | 'right' | 'center' | 'none'; wrap?: boolean; rotate?: 0 | 90 | 180 | 270; crop?: [number, number, number, number]; space?: number; page?: number; x?: number; y?: number; }
+export interface ImageAttrs { width?: number; align?: 'left' | 'right' | 'center' | 'none'; wrap?: boolean; rotate?: 0 | 90 | 180 | 270; crop?: [number, number, number, number]; space?: number; page?: number; x?: number; y?: number; span?: 'all'; }
 export const IMAGE_RE = /!\[([^\]]*)\]\(([^)\s]+)\)(?:\{([^}]*)\})?/g;
 export function parseAttrs(text = ''): ImageAttrs {
   const a: ImageAttrs = {};
@@ -10,6 +10,7 @@ export function parseAttrs(text = ''): ImageAttrs {
     else if (k === 'align' && ['left', 'right', 'center', 'none'].includes(v)) a.align = v as ImageAttrs['align'];
     else if (k === 'wrap') a.wrap = v !== 'off';
     else if (k === 'rotate' && [0, 90, 180, 270].includes(Number(v))) a.rotate = Number(v) as 0;
+    else if (k === 'span') { if (v === 'all') a.span = 'all'; }
     else if (k === 'space') { const n = Number(v); if (n >= 0 && n <= 80) a.space = n; }
     else if (k === 'page') { const n = Number(v); if (Number.isInteger(n) && n >= 1 && n <= 999) a.page = n; }
     else if (k === 'x' || k === 'y') { const n = Number(v); if (n >= 0 && n <= 100) a[k] = n; }
@@ -23,6 +24,7 @@ export function serializeAttrs(a: ImageAttrs): string {
   if (a.align && a.align !== 'none') out.push(`align=${a.align}`);
   if (a.wrap === false) out.push('wrap=off');
   if (a.rotate) out.push(`rotate=${a.rotate}`);
+  if (a.span === 'all') out.push('span=all');
   if (a.space !== undefined && a.space !== 8) out.push(`space=${Math.round(a.space)}`);
   if (a.page) out.push(`page=${a.page}`, `x=${Math.round(a.x ?? 10)}`, `y=${Math.round(a.y ?? 10)}`);
   if (a.crop && a.crop.some((n) => n > 0)) out.push(`crop=${a.crop.join(',')}`);
@@ -34,7 +36,8 @@ export function imageStyle(a: ImageAttrs): string {
   const s: string[] = [`width:${a.width ?? 100}%`, 'height:auto', 'max-width:100%'];
   const sp = a.space ?? 8;
   const align = a.align ?? 'none';
-  if (a.page) s.push('position:absolute', `left:${a.x ?? 10}%`, `top:${a.y ?? 10}%`, 'margin:0', 'z-index:2');
+  if (a.span === 'all' && !a.page) s.push('display:block', `margin:${sp}px auto`, 'column-span:all', 'float:none');
+  else if (a.page) s.push('position:absolute', `left:${a.x ?? 10}%`, `top:${a.y ?? 10}%`, 'margin:0', 'z-index:2');
   else if (align === 'left' || align === 'right') {
     if (a.wrap === false) s.push('display:block', `margin:${sp}px 0`, align === 'right' ? 'margin-left:auto' : 'margin-right:auto');
     else s.push(`float:${align}`, align === 'left' ? `margin:0 ${sp}px ${sp}px 0` : `margin:0 0 ${sp}px ${sp}px`);
