@@ -1,4 +1,5 @@
 mod books;
+mod workspace;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{Emitter, Manager};
@@ -57,6 +58,14 @@ pub fn run() {
             books::manage_section,
             books::rename_section,
             books::update_manifest,
+            workspace::load_workspace_state,
+            workspace::save_workspace_state,
+            workspace::get_settings,
+            workspace::save_app_settings,
+            workspace::choose_folder,
+            workspace::list_stylesheets,
+            workspace::read_stylesheet,
+            workspace::export_draft,
             books::validate_book,
             books::open_library,
             books::load_library,

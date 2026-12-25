@@ -15,7 +15,8 @@
   import { parseLayout, sectionClass, buildPreviewCss, type Layout, type SectionLayout } from './lib/layout';
   import { insertImage, moveImage, removeImage, imageMarkdown, blockEnd } from './lib/image-edit';
   import { PreviewScheduler, type ClickInfo, type PageAction, type Sel, type PreviewStatus } from './lib/preview-client';
-  import { tick } from 'svelte';
+  import { sanitizeBookState, sanitizeWorkspace, type ViewState, type BookState, type WorkspaceState } from './lib/workspace-state';
+  import { tick, untrack } from 'svelte';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
@@ -55,7 +56,11 @@
   function say(text:string, kind:'info'|'ok'|'warn'|'error'='info') { message = text; messageKind = kind; }
   function selectDocument(index:number) {
     if(!openTabs.includes(index)) openTabs=[...openTabs,index];
-    if(index===-1) tab='CSS'; else {selected=index;tab='Markdown';}
+    if(index===-1) tab='CSS'; else {
+      selected=index;tab='Markdown';
+      // Show the start of this document in the pages (the preview keeps rendering the whole publication and is not re-rendered for this).
+      void tick().then(()=>{ if(view==='workspace'&&preview&&previewMode==='pages') void scheduler?.reveal({doc:index,line:1}); });
+    }
   }
   function closeDocument(index:number) {
     if(openTabs.length===1)return;
@@ -87,6 +92,8 @@
   let dragOver = $state<number|null>(null);
 
   function adopt(result: Loaded) {
+    const sameBook = result.book.id === currentBookId && result.root === root;
+    if (!sameBook) { flushWorkspaceState(); scheduler?.reset(); previewPos = null; docStates = {}; }
     view = 'workspace'; book = result.book;
     disk = [...result.drafts]; diskCss = result.stylesheet; eols = result.drafts.map(detectEol); eolCss = detectEol(result.stylesheet);
     originals = result.drafts.map(toEditorText); drafts = [...originals];
@@ -95,6 +102,63 @@
     conflicts = []; manifestChanged = false;
     pdfData = null;
     renderStatus = 'Preview outdated';
+    if (!sameBook) { currentBookId = result.book.id; applyBookState(result); }
+  }
+
+  // ---- remembered workspace (workspace.json in the app config folder; never touches a manuscript) ---------------------
+  let workspace = $state.raw<WorkspaceState>(sanitizeWorkspace(null));
+  let currentBookId = '';
+  let docStates = $state<Record<string, ViewState>>({});
+  let previewPos = $state<{doc:number;line:number}|null>(null);
+  let restoring = false;
+  let stateTimer: number | undefined;
+  function pathOf(index:number) { return index === -1 ? 'book.css' : book.sections[index]?.path ?? ''; }
+  function indexOfPath(path:string) { return path === 'book.css' ? -1 : book.sections.findIndex(s => s.path === path); }
+  function collectWorkspaceState(): WorkspaceState | null {
+    if (!root) return null; // the bundled sample is not a publication
+    for (const [i, ed] of Object.entries(editors)) if (ed && book.sections[Number(i)]) docStates[pathOf(Number(i))] = ed.getViewState();
+    if (cssEditor) docStates['book.css'] = cssEditor.getViewState();
+    const width = (sel: string) => { const w = document.querySelector<HTMLElement>(sel)?.offsetWidth; return w && w > 0 ? w : null; };
+    const state: BookState = {
+      doc: pathOf(tab === 'CSS' ? -1 : selected), openTabs: openTabs.map(pathOf).filter(Boolean), docs: { ...docStates },
+      preview: previewPos, zoom: zoomMode, sidebar, previewOpen: preview, previewMode,
+      libraryWidth: sidebar ? width('.workspace > .library') : null, previewWidth: preview ? width('.workspace > .preview') : null,
+    };
+    workspace = { ...workspace, lastBook: root, books: { ...workspace.books, [book.id]: state } };
+    return workspace;
+  }
+  function flushWorkspaceState() {
+    clearTimeout(stateTimer);
+    const state = restoring ? null : collectWorkspaceState();
+    if (state) void invoke('save_workspace_state', { state }).catch(() => {});
+  }
+  function scheduleWorkspaceSave() { if (restoring || !root) return; clearTimeout(stateTimer); stateTimer = window.setTimeout(flushWorkspaceState, 800); }
+  function applyBookState(result: Loaded) {
+    const paths = result.book.sections.map(s => s.path);
+    const saved = sanitizeBookState(workspace.books[result.book.id], paths);
+    if (!saved) return;
+    restoring = true;
+    docStates = { ...saved.docs };
+    const active = indexOfPath(saved.doc);
+    const tabs = saved.openTabs.map(indexOfPath).filter((i, k, all) => (i >= 0 || i === -1) && all.indexOf(i) === k);
+    openTabs = tabs.length ? tabs : [Math.max(0, active)];
+    if (active === -1) { tab = 'CSS'; if (!openTabs.includes(-1)) openTabs = [...openTabs, -1]; } else { selected = active; tab = 'Markdown'; if (!openTabs.includes(active)) openTabs = [...openTabs, active]; }
+    zoomMode = saved.zoom; sidebar = saved.sidebar; preview = saved.previewOpen; previewMode = saved.previewMode;
+    previewPos = saved.preview && saved.preview.doc < paths.length ? saved.preview : null;
+    void tick().then(() => {
+      const lib = document.querySelector<HTMLElement>('.workspace > .library'), pv = document.querySelector<HTMLElement>('.workspace > .preview');
+      if (lib && saved.libraryWidth) lib.style.width = saved.libraryWidth + 'px';
+      if (pv && saved.previewWidth) pv.style.width = saved.previewWidth + 'px';
+      restoring = false;
+    });
+  }
+  async function restoreLastBook() {
+    try {
+      workspace = sanitizeWorkspace(await invoke('load_workspace_state'));
+      if (!workspace.lastBook || root) return;
+      adopt(await invoke<Loaded>('reload_book', { root: workspace.lastBook }));
+      say(`Reopened ${book.title}.`, 'info');
+    } catch { /* the folder moved or was removed: stay on the dashboard */ }
   }
 
 
@@ -275,6 +339,7 @@
         const r = await invoke<{loaded:Loaded;new_path:string;warnings:string[]}>('rename_section', { root, expected: manifest, index, title: extra.title ?? '' });
         result = r.loaded; renamedPath = r.new_path; note = r.warnings.join(' ');
       } else result = await invoke<Loaded>('manage_section', { root, expected: manifest, action, index, title: extra.title ?? '', kind: extra.kind ?? 'chapter', to: extra.to ?? null });
+      if (renamedPath && book.sections[index]) docStates = Object.fromEntries(Object.entries(docStates).map(([k, v]) => [k === book.sections[index].path ? renamedPath : k, v]));
       adopt(result);
       let next = keepPath ? result.book.sections.findIndex(s => s.path === keepPath) : -1;
       if (action === 'add') next = result.book.sections.length - 1;
@@ -320,6 +385,7 @@
   let imageUrls = $state<Record<string,string>>({});
   let artwork = $state<string[]>([]);
   let editors = $state<Record<number, SourceEditor | undefined>>({});
+  let cssEditor = $state<SourceEditor | undefined>();
   const loadingImages = new Set<string>();
   const rootRelative = (p:string) => p.replace(/^(\.\.?\/)+/, '');
   function resolveImage(path:string) {
@@ -345,6 +411,7 @@
     const host = previewHost;
     if (!host || view !== 'workspace' || !preview || previewMode !== 'pages') return;
     const instance = new PreviewScheduler(host, i => { pageError = i.error ?? ''; if (!i.error) pageInfo = `${i.pages} page${i.pages === 1 ? '' : 's'} · rendered in ${i.renderMs} ms`; }, onPageClick, onPageAction, 350, '/preview-frame.html', status => { renderStatus = status; });
+    instance.initialAnchor = untrack(() => previewPos ? { doc: previewPos.doc, line: previewPos.line } : null); instance.onScroll = (p) => { if (p) previewPos = p; };
     scheduler = instance;
     pageInfo = 'Rendering…'; pageError = '';
     return () => { instance.destroy(); if (scheduler === instance) { scheduler = undefined; renderStatus = 'Preview outdated'; } };
@@ -365,6 +432,7 @@
     pageInfo = 'Rendering…';
     void tick().then(() => scheduler?.request(bookBody(), previewCss(), 0));
   }
+  $effect(() => { void [selected, tab, openTabs.length, zoomMode, sidebar, preview, previewMode, previewPos, root]; scheduleWorkspaceSave(); });
   let imageSel = $state<null|{doc:number;line:number;index:number;path:string;attrs:ImageAttrs}>(null);
   function imageLocation(sel:{doc:number;line:number;index:number}) {
     const ed = editors[sel.doc]; if (!ed) return null;
@@ -464,11 +532,14 @@
 
   onMount(() => {
     void loadRemembered();
+    void restoreLastBook();
     let stop: (() => void) | undefined;
     void listen('close-requested', () => { closeAsk = true; }).then(f => { stop = f; }).catch(() => {});
     const onFocus = () => { void checkExternal(); };
     window.addEventListener('focus', onFocus);
-    return () => { window.removeEventListener('focus', onFocus); stop?.(); };
+    const onHide = () => { if (document.visibilityState === 'hidden') flushWorkspaceState(); };
+    document.addEventListener('visibilitychange', onHide); window.addEventListener('pagehide', flushWorkspaceState);
+    return () => { window.removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', flushWorkspaceState); stop?.(); };
   });
   async function closeSaved() { if (await saveAll()) { closeAsk = false; await invoke('exit_app'); } else closeAsk = false; }
   async function closeDiscard() { await invoke('set_unsaved', { unsaved: false }); await invoke('exit_app'); }
@@ -478,15 +549,14 @@
     try {pdfData=new Uint8Array(await file.arrayBuffer());say('PDF opened.', 'ok');} catch(error){say(String(error), 'error');}
   }
 
-  function downloadDraft() {
+  /** "Draft": a copy of the document being edited (including unsaved text), saved wherever you choose. The manuscript itself is untouched. */
+  async function downloadDraft() {
     const text = tab === 'CSS' ? stylesheet : drafts[selected];
     const name = tab === 'CSS' ? 'book.css' : book.sections[selected].path.split('/').at(-1)!;
-    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = name;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    try {
+      const saved = await invoke<string | null>('export_draft', { name: name.replace(/\.md$/, '') + '-draft' + (tab === 'CSS' ? '.css' : '.md'), content: toDiskText(text, tab === 'CSS' ? eolCss : eols[selected]) });
+      if (saved) say(`Draft copy saved to ${saved}. The manuscript was not changed.`, 'ok');
+    } catch (error) { say(`Could not save the draft copy: ${error}`, 'error'); }
   }
 </script>
 <svelte:window onkeydown={onKey}/>
@@ -500,7 +570,7 @@
     <button class:active={view==='publish'} onclick={()=>view='publish'}><Layers size={17}/> Publishing</button>
     <button class:active={view==='settings'} onclick={()=>view='settings'}><Settings size={17}/> Settings</button>
   </nav>
-  <div class="header-status"><span class:ready={renderStatus==='Ready'||renderStatus==='Rendered'} class="dot"></span>Paged.js: {renderStatus}</div>
+  {#if view==='workspace'}<div class="header-status"><span class:ready={renderStatus==='Ready'||renderStatus==='Rendered'} class="dot"></span>Paged.js: {renderStatus}</div>{/if}
 </header>
 {#if creating}
   <section class="new-book" aria-label="Create book">
@@ -576,7 +646,7 @@
   </div></div></main>
 {/if}
 <div class="workspace-shell" hidden={view!=='workspace'}>
-<div class="workspace-toolbar"><div class="toolbar"><button aria-label="Toggle library" aria-pressed={sidebar} onclick={()=>sidebar=!sidebar}><PanelLeft size={17}/></button><strong>{book.title}</strong><span class="muted">/ Manuscript</span></div><div class="toolbar"><button disabled={saving} title={root?'Save current document (Ctrl+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save current document" onclick={saveCurrent}><Save size={16}/> Save</button><button disabled={saving} title={root?'Save all modified documents (Ctrl+Shift+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save all modified documents" onclick={saveAll}><SaveAll size={16}/> Save All{dirtyDocs.length?` (${dirtyDocs.length})`:''}</button><button onclick={downloadDraft}><FileDown size={16}/> Draft</button><button title="Refresh the page preview now (it also updates by itself while you type)" aria-label="Refresh page preview" onclick={refreshPreview}><RefreshCw size={16}/> Render</button><button class="primary" disabled title="PDF export is unavailable in this development build">Export PDF</button><button aria-label="Toggle preview" aria-pressed={preview} onclick={()=>preview=!preview}><PanelRight size={17}/></button></div></div>
+<div class="workspace-toolbar"><div class="toolbar"><button aria-label="Toggle library" aria-pressed={sidebar} onclick={()=>sidebar=!sidebar}><PanelLeft size={17}/></button><strong>{book.title}</strong><span class="muted">/ Manuscript</span></div><div class="toolbar"><button disabled={saving} title={root?'Save current document (Ctrl+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save current document" onclick={saveCurrent}><Save size={16}/> Save</button><button disabled={saving} title={root?'Save all modified documents (Ctrl+Shift+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save all modified documents" onclick={saveAll}><SaveAll size={16}/> Save All{dirtyDocs.length?` (${dirtyDocs.length})`:''}</button><button title="Save a copy of this document, including unsaved text, to a file you choose" aria-label="Save a draft copy" onclick={downloadDraft}><FileDown size={16}/> Draft</button><button title="Refresh the page preview now (it also updates by itself while you type)" aria-label="Refresh page preview" onclick={refreshPreview}><RefreshCw size={16}/> Render</button><button class="primary" disabled title="PDF export is unavailable in this development build">Export PDF</button><button aria-label="Toggle preview" aria-pressed={preview} onclick={()=>preview=!preview}><PanelRight size={17}/></button></div></div>
 <div class="workspace">
   {#if sidebar}
     <aside class="library">
@@ -646,10 +716,10 @@
     {#key session}
       {#each book.sections as section,index (section.path)}
         <div class="editor-slot" hidden={tab!=='Markdown'||selected!==index}>
-          <SourceEditor bind:this={editors[index]} mode="Markdown" value={drafts[index]} disabled={false} onchange={value=>drafts[index]=value} oncursor={line=>{if(selected===index&&tab==='Markdown')cursorMoved(index,line);}} {importImages}/>
+          <SourceEditor bind:this={editors[index]} mode="Markdown" value={drafts[index]} disabled={false} restore={docStates[section.path]} onstate={st=>{docStates[section.path]=st;scheduleWorkspaceSave();}} onchange={value=>drafts[index]=value} oncursor={line=>{if(selected===index&&tab==='Markdown')cursorMoved(index,line);}} {importImages}/>
         </div>
       {/each}
-      <div class="editor-slot" hidden={tab!=='CSS'}><SourceEditor mode="CSS" value={stylesheet} disabled={false} onchange={value=>stylesheet=value}/></div>
+      <div class="editor-slot" hidden={tab!=='CSS'}><SourceEditor bind:this={cssEditor} mode="CSS" value={stylesheet} disabled={false} restore={docStates['book.css']} onstate={st=>{docStates['book.css']=st;scheduleWorkspaceSave();}} onchange={value=>stylesheet=value}/></div>
     {/key}
     <footer>{tab === 'Markdown' ? drafts[selected].length : stylesheet.length} characters · {tab==='Markdown' ? drafts[selected].trim().split(/\s+/).filter(Boolean).length : 0} words · {root ? "Ctrl+S saves this document, Ctrl+Shift+S saves all." : "Sample drafts are in memory only."}</footer>
   </main>

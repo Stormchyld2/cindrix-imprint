@@ -420,7 +420,7 @@ pub fn open_library_book(root:String, book_root:String) -> Result<Loaded,String>
 // ---- Remembered library location: an ordinary settings.json file in the app's config folder. ----
 #[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct Settings { #[serde(default)] library_root: Option<String>, #[serde(default)] stylesheet_dir: Option<String>, #[serde(default)] default_layout: Option<serde_json::Value> }
+pub struct Settings { #[serde(default)] pub library_root: Option<String>, #[serde(default)] pub stylesheet_dir: Option<String>, #[serde(default)] pub default_layout: Option<serde_json::Value> }
 fn settings_file(dir: &Path) -> PathBuf { dir.join("settings.json") }
 pub fn read_settings(dir: &Path) -> Settings {
     fs::read_to_string(settings_file(dir)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()

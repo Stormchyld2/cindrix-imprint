@@ -31,11 +31,13 @@ class FrameJob {
     window.addEventListener('message', this.onMsg);
     host.appendChild(this.el);
   }
+  onScroll: (p: Pos | null) => void = () => {};
   private onMsg(e: MessageEvent) {
     const d = e.data;
     if (e.source !== this.el.contentWindow || !d || this.destroyed) return;
     if (d.type !== 'ready' && d.job !== this.id) return;
     if (d.type === 'click') { this.onClick(d); return; }
+    if (d.type === 'scrolled') { this.onScroll(d.pos); return; }
     if (['resize', 'move', 'remove', 'drop', 'edit'].includes(d.type)) { this.onAction(d); return; }
     this.waiting.get(d?.type)?.(d);
   }
@@ -69,6 +71,9 @@ export class PreviewScheduler {
   private gen = 0;
   private inflight: { job: FrameJob; gen: number } | null = null;
   pendingSelection: Sel | null = null;
+  /** Where the reader was when this preview was last closed; used for the first render only. */
+  initialAnchor: Pos | null = null;
+  onScroll: (p: Pos | null) => void = () => {};
   private zoom: ZoomMode = 'width';
   private disposed = false;
   private latest: { body: string; css: string } | null = null;
@@ -87,19 +92,23 @@ export class PreviewScheduler {
     const gen = ++this.gen, { body, css } = this.latest;
     this.onStatus('Initializing');
     const job = new FrameJob(this.host, this.onClick, this.onAction, this.url, () => { if (this.inflight?.gen === gen) { this.onStatus('Ready'); this.onStatus('Rendering'); } });
+    job.onScroll = (p) => { if (this.front === job) this.onScroll(p); };
     this.inflight = { job, gen };
     const kept = this.front ? await this.front.getAnchor().catch(() => null) : null;
-    const anchor = kept?.pos ?? null, selection = kept?.selection ?? this.pendingSelection;
+    const anchor = kept?.pos ?? this.initialAnchor, selection = kept?.selection ?? this.pendingSelection;
     this.pendingSelection = null;
     if (job.destroyed) return;
     const info = await job.render(body, css, anchor, selection).catch(err => ({ pages: 0, renderMs: 0, error: String(err) }));
     if (job.destroyed || !info || this.inflight?.gen !== gen) return; // cancelled or stale
     this.inflight = null;
     if (info.error) { job.destroy(); this.onStatus('Rendering error'); this.onUpdate(info); return; } // keep the last good pages on screen
+    this.initialAnchor = null;
     job.setZoom(this.zoom); job.show();
     const old = this.front; this.front = job; old?.destroy();
     this.onStatus('Rendered'); this.onUpdate(info);
   }
+  /** Drops the pages on screen (another book is opening) so old content never shows under new text. */
+  reset() { clearTimeout(this.timer); this.inflight?.job.destroy(); this.inflight = null; this.front?.destroy(); this.front = null; this.latest = null; }
   setZoom(zoom: ZoomMode) { this.zoom = zoom; this.front?.setZoom(zoom); }
   reveal(pos: Pos) { return this.front?.reveal(pos).catch(() => false) ?? Promise.resolve(false); }
   destroy() { this.disposed = true; clearTimeout(this.timer); this.inflight?.job.destroy(); this.front?.destroy(); this.inflight = null; this.front = null; }

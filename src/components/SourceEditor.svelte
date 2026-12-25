@@ -13,7 +13,8 @@
  import {Plus,Heading2,Bold,Italic,List,Image as ImageIcon,Table2,Undo2,Redo2,Search} from 'lucide-svelte';
  import {MARKDOWN_SNIPPETS,CSS_SNIPPETS,snippetInsertion} from '../lib/snippets';
  import {buildMarkdownTable,tableInsertion,clampTable,TABLE_LIMITS} from '../lib/markdown-table';
- let {value,mode,disabled,onchange,oncursor,importImages}:{value:string;mode:'Markdown'|'CSS';disabled:boolean;onchange:(v:string)=>void;oncursor?:(line:number)=>void;importImages?:(files:File[])=>Promise<string[]>}=$props();
+ import type {ViewState} from '../lib/workspace-state';
+ let {value,mode,disabled,onchange,oncursor,importImages,restore,onstate}:{value:string;mode:'Markdown'|'CSS';disabled:boolean;onchange:(v:string)=>void;oncursor?:(line:number)=>void;importImages?:(files:File[])=>Promise<string[]>;restore?:ViewState;onstate?:(s:ViewState)=>void}=$props();
  // Used by the page preview (bidirectional editing) through bind:this.
  export function revealLine(line:number){
    if(!view)return;const n=Math.max(1,Math.min(line,view.state.doc.lines));const l=view.state.doc.line(n);
@@ -50,6 +51,15 @@ export function getText():string{return view?view.state.doc.toString():value;}
      return false;
    },
  });
+
+ // Cursor, selection and scroll position. A hidden editor (display:none) forgets its scroll offset, so the last known
+ // offset is kept here and put back when the editor becomes visible again; the same state is handed to the app so it
+ // also survives closing the tab, switching books and restarting.
+ let remembered:ViewState={anchor:restore?.anchor??0,head:restore?.head??0,top:restore?.top??0};
+ let stateTimer:number|undefined;
+ function emitState(){clearTimeout(stateTimer);stateTimer=window.setTimeout(()=>onstate?.({...remembered}),400);}
+ export function getViewState():ViewState{return {...remembered};}
+ function applyScroll(){if(!view||host.offsetHeight===0)return;const top=remembered.top;requestAnimationFrame(()=>{if(view&&host.offsetHeight>0)view.scrollDOM.scrollTop=top;});}
  let lastLine=0;
  let host:HTMLDivElement;
  let view:EditorView|undefined;
@@ -69,8 +79,13 @@ export function getText():string{return view?view.state.doc.toString():value;}
  },{dark:true});
  const headingStyle=syntaxHighlighting(HighlightStyle.define([{tag:[tags.heading,tags.heading1,tags.heading2,tags.heading3,tags.heading4],color:'var(--accent-hover)',fontWeight:'bold'}]));
  onMount(()=>{
-   view=new EditorView({parent:host,state:EditorState.create({doc:value,extensions:[basicSetup,oneDark,appearance,headingStyle,mode==='CSS'?css():markdown(),EditorView.lineWrapping,drops,readOnly.of([EditorState.readOnly.of(disabled),EditorView.editable.of(!disabled)]),EditorView.updateListener.of(u=>{if(oncursor&&u.selectionSet&&!u.docChanged){const ln=u.state.doc.lineAt(u.state.selection.main.head).number;if(ln!==lastLine){lastLine=ln;oncursor(ln);}}if(u.docChanged && u.state.doc.toString()!==value) onchange(u.state.doc.toString());})]})});
-   return ()=>{view?.destroy();view=undefined;};
+   view=new EditorView({parent:host,state:EditorState.create({doc:value,extensions:[basicSetup,oneDark,appearance,headingStyle,mode==='CSS'?css():markdown(),EditorView.lineWrapping,drops,readOnly.of([EditorState.readOnly.of(disabled),EditorView.editable.of(!disabled)]),EditorView.updateListener.of(u=>{if(u.selectionSet||u.docChanged){const m=u.state.selection.main;remembered={...remembered,anchor:m.anchor,head:m.head};emitState();}if(oncursor&&u.selectionSet&&!u.docChanged){const ln=u.state.doc.lineAt(u.state.selection.main.head).number;if(ln!==lastLine){lastLine=ln;oncursor(ln);}}if(u.docChanged && u.state.doc.toString()!==value) onchange(u.state.doc.toString());})]})});
+   if(restore){const len=view.state.doc.length;const a=Math.min(restore.anchor,len);lastLine=view.state.doc.lineAt(a).number;view.dispatch({selection:{anchor:a,head:Math.min(restore.head,len)}});}
+   const onScroll=()=>{if(host.offsetHeight>0){remembered={...remembered,top:view!.scrollDOM.scrollTop};emitState();}};
+   view.scrollDOM.addEventListener('scroll',onScroll);
+   let visible=host.offsetHeight>0;if(visible)applyScroll();
+   const ro=typeof ResizeObserver==='undefined'?undefined:new ResizeObserver(()=>{const now=host.offsetHeight>0;if(now&&!visible)applyScroll();visible=now;});ro?.observe(host);
+   return ()=>{ro?.disconnect();clearTimeout(stateTimer);view?.scrollDOM.removeEventListener('scroll',onScroll);view?.destroy();view=undefined;};
  });
  $effect(()=>{const next=value;if(view && view.state.doc.toString()!==next) view.dispatch({changes:{from:0,to:view.state.doc.length,insert:next}});});
  $effect(()=>{const locked=disabled;view?.dispatch({effects:readOnly.reconfigure([EditorState.readOnly.of(locked),EditorView.editable.of(!locked)])});});

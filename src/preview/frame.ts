@@ -122,6 +122,9 @@ function drawHandles() {
   }
 }
 window.addEventListener('scroll', drawHandles, true);
+// Tell the app where the reader is (document and source line), so the position survives leaving the workspace and restarts.
+let scrollTimer: number | undefined;
+window.addEventListener('scroll', () => { clearTimeout(scrollTimer); scrollTimer = window.setTimeout(() => post({ job: JOB, type: 'scrolled', pos: anchor() }), 300); }, { passive: true });
 
 // Resize: dragging a corner changes the image width (percent of its container); the app writes it to the Markdown.
 handlesEl.addEventListener('pointerdown', (e) => {
