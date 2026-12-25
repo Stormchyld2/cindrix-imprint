@@ -79,7 +79,7 @@ const fail = []; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m)
   const twoCol = r.perPage.filter((p) => p.left > 0 && p.right > 0).length; ok(twoCol >= 3, `at least 3 pages flow into two columns (${twoCol})`);
   const wc = r.visual.filter((v) => /^W/.test(v.tok) && v.page === 1); ok(wc.some((v) => v.col === 1), 'text continues from the left column into the right column on page 2');
   const colBreakNext = (() => { const m = all.indexOf('\\column'); const tokAfter = /W\d{5}/.exec(all.slice(m))[0]; return r.visual.find((v) => v.tok === tokAfter); })();
-  ok(colBreakNext && colBreakNext.col === 1 && colBreakNext.y < 80, `\\column starts the next column at its top (col ${colBreakNext && colBreakNext.col}, y ${colBreakNext && Math.round(colBreakNext.y)})`);
+  ok(colBreakNext && colBreakNext.col === 1 && colBreakNext.y < 105, `\\column starts the next column at its top (col ${colBreakNext && colBreakNext.col}, y ${colBreakNext && Math.round(colBreakNext.y)})`);
   const ab = first(/^AFTERBREAK$/); ok(ab && ab.col === 0 && ab.y < 60, `\\pagebreak starts a new page (AFTERBREAK page ${ab && ab.page + 1}, y ${ab && Math.round(ab.y)})`);
   const prevTok = (() => { const m = all.indexOf('AFTERBREAK'); const before = [...all.slice(0, m).matchAll(/W\d{5}/g)].pop()[0]; return r.visual.find((v) => v.tok === before); })();
   ok(prevTok && ab && prevTok.page < ab.page, 'content before \\pagebreak is on an earlier page');

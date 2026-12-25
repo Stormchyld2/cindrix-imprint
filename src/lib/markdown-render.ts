@@ -34,7 +34,7 @@ function maskInline(text: string, fn: (t: string) => string): string {
 
 export function renderDocument(markdown: string, resolve: (path: string) => string = (p) => p): string {
   // A line holding only \pagebreak is a manual page break (kept in the source, ignored by other Markdown tools).
-  const source = outsideCode(markdown.replace(/\r\n/g, '\n'), (text) => renderImages(text, resolve).replace(/^\\(?:pagebreak|page)[ \t]*$/gm, '<div class="page-break"></div>').replace(/^\\column(?:break)?[ \t]*$/gm, '<div class="column-break"></div>'));
+  const source = outsideCode(markdown.replace(/\r\n/g, '\n'), (text) => renderImages(text, resolve).replace(/^\\(?:pagebreak|page)[ \t]*$/gm, '<div class="page-break"></div>').replace(/^\\column(?:break)?[ \t]*$/gm, '<div class="column-break" style="break-after: column"></div>'));
   const tokens = marked.lexer(source);
   let line = 1, html = '', pending = '';
   // Paged.js can fail to finish laying out a float that sits between blocks at a page boundary, so a floated image is

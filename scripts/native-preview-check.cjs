@@ -22,7 +22,7 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
   const browser = await chromium.connectOverCDP(endpoint, { timeout: 15000 });
   let page;
   for (let i = 0; i < 30 && !page; i++) {
-    page = browser.contexts().flatMap(c => c.pages()).find(p => /^(https?:\/\/tauri\.localhost|tauri:\/\/localhost)/.test(p.url()));
+    page = browser.contexts().flatMap(c => c.pages()).find(p => new RegExp(process.env.IMPRINT_PAGE_URL_RE || '^(https?:\\/\\/tauri\\.localhost|tauri:\\/\\/localhost)').test(p.url()));
     if (!page) await new Promise(r => setTimeout(r, 1000));
   }
   if (!page) throw new Error('No Imprint application page found');
@@ -99,6 +99,74 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
   await page.getByRole('button', {name:'Toggle preview'}).click();
   await waitPages();
   check('preview remount restores current manuscript and fit', await fits() && await (await frame()).evaluate(() => document.body.innerText.includes('NATIVEPREVIEWCHECK')));
+
+  // ---- layout, styling and workspace checks on the real WebView2 (added for the manual acceptance remediation) ----------
+  let n = 0; const wd = (k = 50) => Array.from({ length: k }, () => 'W' + String(n++).padStart(5, '0')).join(' ');
+  const tbl = (name, rows) => '| Name | Value |\n|---|---|\n' + Array.from({ length: rows }, (_, i) => `| ${name}${String(i).padStart(3, '0')} | ${i} |`).join('\n');
+  const fixture = [`# Layout chapter`, wd(), `{{callout\n**Callout** ${wd(10)}\n}}`, `Plain {{highlight marked}} and {{color:#c00000 red}} text.`, wd(20), '\\column', `COLUMNMARK ${wd()}`, tbl('COLT', 6), wd(), wd(), wd(), wd(), wd(), `{{full\n${tbl('FULLT', 60)}\n}}`, wd(), wd(), wd(), wd(), tbl('LONGCOL', 40), wd(), wd(), wd(), '\\pagebreak', `PAGEMARK ${wd()}`, wd(), wd()].join('\n\n') + '\n';
+  const srcTokens = [...fixture.matchAll(/(W\d{5}|[A-Z]+\d{3}\b|COLUMNMARK|PAGEMARK)/g)].map((m) => m[0]);
+  await page.getByRole('button', { name: /Settings/ }).first().click();
+  check('Settings view renders no manuscript preview', await page.locator('iframe[src*="preview-frame"]').count() === 0);
+  await page.getByLabel('Columns').first().selectOption('2');
+  check('Settings offers the built-in stylesheet', (await page.getByLabel('Base stylesheet').inputValue()) === '');
+  await page.getByRole('button', { name: /Workspace/ }).first().click();
+  await page.locator('.library').getByRole('button', { name: /chapter\.md/ }).first().click(); // a chapter, not the full-width title page
+  log('before insert: ' + await page.locator('.panel-header h1').first().textContent() + ' visible slots=' + await page.locator('.editor-slot:not([hidden])').count());
+  await page.locator('.editor-slot:not([hidden]) .cm-content').click(); await page.keyboard.press('Control+a'); await page.keyboard.insertText(fixture);
+  log('after insert docs lengths: ' + await page.evaluate(() => [...document.querySelectorAll('.footer, footer')].map((f) => f.textContent).join(' | ')));
+  await waitPages('PAGEMARK');
+  await page.waitForTimeout(1500);
+  await page.locator('.library').getByRole('button', { name: /title\.md/ }).first().click(); await page.waitForTimeout(500);
+  log('title doc lines: ' + JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('.editor-slot:not([hidden]) .cm-line')].map((l) => l.textContent).slice(0, 12))));
+  await page.locator('.library').getByRole('button', { name: /chapter\.md/ }).first().click();
+  log('editors: ' + JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('.editor-slot')].map((e) => [e.hidden, (e.querySelector('.cm-content')?.textContent || '').slice(0, 30), (e.querySelector('.cm-content')?.textContent || '').length]))));
+  const geo = await (await frame()).evaluate(() => {
+    const pages = [...document.querySelectorAll('.pagedjs_page')], tokens = [], vis = [], theads = [], tables = []; let clipped = 0;
+    pages.forEach((pg, pi) => {
+      const c = pg.querySelector('.pagedjs_page_content'), cr = c.getBoundingClientRect(), w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+      for (let t; (t = w.nextNode());) { const re = /(W\d{5}|[A-Z]+\d{3}\b|COLUMNMARK|PAGEMARK)/g; let m; while ((m = re.exec(t.textContent))) { const rg = document.createRange(); rg.setStart(t, m.index); rg.setEnd(t, m.index + m[0].length); const q = rg.getClientRects()[0]; if (!q) continue; tokens.push(m[0]); const bad = q.bottom > cr.bottom + 2 || q.right > cr.right + 2 || q.left < cr.left - 2; vis.push({ tok: m[0], page: pi, x: q.left - cr.left, y: q.top - cr.top, w: q.width, clip: bad ? [Math.round(q.bottom - cr.bottom), Math.round(q.right - cr.right)] : null }); if (bad) clipped++; } }
+      theads.push(c.querySelectorAll('thead').length);
+      for (const tb of c.querySelectorAll('table')) tables.push({ page: pi, w: Math.max(...[...tb.getClientRects()].map((q) => q.width)), cw: cr.width, first: (tb.querySelector('tbody td') || {}).textContent });
+    });
+    const col = (sel, p) => { const e = document.querySelector(sel); return e ? getComputedStyle(e)[p] : null; };
+    return { pages: pages.length, tokens, vis, theads, tables, clipped, cw: pages[0].querySelector('.pagedjs_page_content').getBoundingClientRect().width,
+      cols: getComputedStyle(document.querySelector('.pagedjs_page_content > div')).columnCount, calloutBorder: col('.block.callout', 'borderTopWidth'), highlight: col('span.highlight', 'backgroundColor'), inline: col('span[style*="color"]', 'color'), h1: col('.pagedjs_page_content h1', 'color') };
+  });
+  const seen = new Map(); geo.tokens.forEach((t) => seen.set(t, (seen.get(t) || 0) + 1));
+  const lost = [...new Set(srcTokens)].filter((t) => !seen.has(t)), dup = [...seen].filter(([, v]) => v > 1).map(([k]) => k);
+  check('two columns: page content is a two-column container', geo.cols === '2', `column-count=${geo.cols} pages=${geo.pages}`);
+  check('two columns: nothing lost, duplicated or clipped', !lost.length && !dup.length && geo.clipped === 0, `lost=${lost.slice(0, 3)} dup=${dup.slice(0, 3)} clipped=${geo.clipped} at=${JSON.stringify(geo.vis.filter((v) => v.clip).map((v) => [v.tok, v.page, v.clip]))} tokens=${new Set(srcTokens).size} where=${JSON.stringify(geo.vis.filter((v) => dup.slice(0, 2).includes(v.tok)).map((v) => [v.tok, v.page, Math.round(v.x), Math.round(v.y)]))}`);
+  const right = geo.vis.filter((v) => /^W/.test(v.tok) && v.x > geo.cw / 2 - 4);
+  check('two columns: text continues from the left column into the right column', right.length > 20, `rightColumnWords=${right.length}`);
+  log('p2 early: ' + JSON.stringify(geo.vis.filter((v) => v.page === 1 && v.y < 260).map((v) => [v.tok, Math.round(v.x), Math.round(v.y)]).filter((_, i) => i % 6 === 0)) + ' clippedAt=' + JSON.stringify(geo.vis.filter((v) => v.clip)));
+  log('rules: ' + JSON.stringify(await (await frame()).evaluate(() => [...document.styleSheets].flatMap((sh) => { try { return [...sh.cssRules].filter((r) => /column-break|page-break/.test(r.cssText)).map((r) => r.cssText.slice(0, 120)); } catch { return ['x']; } }))));
+  log('colbreak dom: ' + JSON.stringify(await (await frame()).evaluate(() => { const e = document.querySelector('.column-break'); if (!e) return 'none'; const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return [e.outerHTML, e.parentElement.className, cs.breakAfter, cs.display, Math.round(r.left), Math.round(r.top), (e.nextElementSibling || {}).outerHTML?.slice(0, 60)]; })));
+  log('p4: ' + JSON.stringify(geo.vis.filter((v) => v.page === 3 && /^FULLT/.test(v.tok)).map((v) => [v.tok, Math.round(v.x), Math.round(v.y)])) + ' p3: ' + JSON.stringify(geo.vis.filter((v) => v.page === 2 && /^FULLT/.test(v.tok)).map((v) => [v.tok, Math.round(v.x), Math.round(v.y)]).filter((_, i, a) => i % 6 === 0 || i === a.length - 1)));
+  if (process.env.DBG_ROW) log('row49: ' + JSON.stringify(await (await frame()).evaluate(() => { const td = [...document.querySelectorAll('td')].find((t) => t.textContent.trim() === 'FULLT049'); if (!td) return 'nf'; const tr = td.parentElement, tb = tr.closest('table'), c = tr.closest('.pagedjs_page_content').getBoundingClientRect(); const R = (e) => [...e.getClientRects()].map((r) => [Math.round(r.left - c.left), Math.round(r.top - c.top), Math.round(r.width), Math.round(r.height)]); return { tr: R(tr), td: R(td), tbody: R(tr.parentElement), table: R(tb), cw: c.width, prev: R(tr.previousElementSibling), cs: getComputedStyle(tb.closest('.pagedjs_page_content > div') || tb).columnCount, wrapper: R(tb.parentElement), wrapcls: tb.parentElement.className, attrs: [...tr.attributes].map((a) => a.name + '=' + a.value.slice(0, 20)), pageAttrs: [...tr.closest('.pagedjs_page').attributes].map((a) => a.name + '=' + a.value.slice(0, 20)), sw: [tr.closest('.pagedjs_page_content > div').scrollWidth, tr.closest('.pagedjs_page_content > div').clientWidth], ov: getComputedStyle(tr.closest('.pagedjs_page_content > div')).overflow, nextrow: tr.nextElementSibling && tr.nextElementSibling.textContent.slice(0, 20) }; })));
+  const cm = geo.vis.find((v) => v.tok === 'COLUMNMARK'); const colTop = Math.min(...geo.vis.filter((v) => v.page === (cm || {}).page && v.x < geo.cw / 2 - 4 && /^W/.test(v.tok)).map((v) => v.y));
+  check('column break starts the next column at its top', !!cm && cm.x > geo.cw / 2 - 4 && cm.y <= colTop + 2, JSON.stringify({ cm, colTop }));
+  const pm = geo.vis.find((v) => v.tok === 'PAGEMARK'); const before = geo.vis.filter((v) => /^W/.test(v.tok) && srcTokens.indexOf(v.tok) < srcTokens.indexOf('PAGEMARK')).pop();
+  check('page break starts a new page', !!pm && pm.y < 60 && before.page < pm.page, `PAGEMARK page ${pm && pm.page + 1}, last earlier word page ${before && before.page + 1}`);
+  const full = geo.tables.filter((t) => /^FULLT/.test(t.first || '')), colT = geo.tables.filter((t) => /^LONGCOL|^COLT/.test(t.first || ''));
+  check('full-width table spans the page and repeats its header', full.length >= 2 && full.every((t) => t.w >= t.cw - 6) && [...new Set(full.map((t) => t.page))].every((p) => geo.theads[p] >= 1), `fragments=${full.length} widths=${full.map((t) => Math.round(t.w) + '/' + Math.round(t.cw))}`);
+  check('column tables stay inside one column', colT.length >= 1 && colT.every((t) => t.w < t.cw * 0.6), `widths=${colT.map((t) => Math.round(t.w) + '/' + Math.round(t.cw))}`);
+  check('built-in stylesheet is applied (callout, highlight, inline style)', geo.calloutBorder !== '0px' && geo.highlight !== 'rgba(0, 0, 0, 0)' && /rgb\(192, 0, 0\)/.test(geo.inline), JSON.stringify({ b: geo.calloutBorder, h: geo.highlight, i: geo.inline }));
+  // heading level and bold toggle in the real editor
+  await page.locator('.editor-slot:not([hidden]) .cm-content').click(); await page.keyboard.press('Control+Home');
+  const headingSelect = page.locator('.editor-slot:not([hidden]) select[aria-label="Heading level"]'); await headingSelect.selectOption('3');
+  const firstLine = await page.locator('.editor-slot:not([hidden]) .cm-line').first().textContent();
+  check('heading level control sets H3 without piling up markers', firstLine === '### Layout chapter', firstLine);
+  await headingSelect.selectOption('1');
+  // workspace state: scroll the editor, leave and return
+  await page.evaluate(() => { document.querySelector('.editor-slot:not([hidden]) .cm-scroller').scrollTop = 1500; });
+  await page.waitForTimeout(500);
+  const topBefore = await page.evaluate(() => document.querySelector('.editor-slot:not([hidden]) .cm-scroller').scrollTop);
+  await page.getByRole('button', { name: /Settings/ }).first().click(); await page.waitForTimeout(300);
+  await page.getByRole('button', { name: /Workspace/ }).first().click(); await page.waitForTimeout(800);
+  const topAfter = await page.evaluate(() => document.querySelector('.editor-slot:not([hidden]) .cm-scroller').scrollTop);
+  check('editor scroll position survives leaving and returning', topBefore > 500 && Math.abs(topAfter - topBefore) < 5, `${topBefore} -> ${topAfter}`);
+  await waitPages();
+  check('preview shows the current manuscript after returning', await (await frame()).evaluate(() => document.body.innerText.includes('PAGEMARK')));
   await page.screenshot({ path: (process.argv[2] || 'native-check.txt').replace(/\.txt$/, '.png') }).catch(() => {});
   check('no unexpected page or console errors', errors.length === 0, errors.join(' | '));
   log(ok ? 'NATIVE PREVIEW CHECK PASSED' : 'NATIVE PREVIEW CHECK FAILED'); log('page errors: ' + JSON.stringify(errors.slice(0, 5)));

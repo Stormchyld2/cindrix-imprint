@@ -8,9 +8,18 @@
 interface PagedLayoutLike {
   getAncestorPaddingBorderAndMarginSums(node: Element): Record<string, number>;
 }
+// In a fixed-height multi-column container Chromium moves a block to the next column when it is within a few pixels of the
+// bottom even though its box still ends inside the bounds (seen natively: the last row of a full-width table that filled a page
+// was left in an off-page column, FULLT049). A few pixels of slack make such a block break onto the next page instead.
+const BOTTOM_SLACK = 4;
 function fragmentRects(node: Node): DOMRect[] {
   let rects: DOMRect[];
-  if (node.nodeType === 1) rects = [...(node as Element).getClientRects()];
+  if (node.nodeType === 1) {
+    rects = [...(node as Element).getClientRects()];
+    // A table row that has been pushed into an overflow column of a spanning table can report a box inside the page while its
+    // cells sit far outside it (seen on WebView2/Chromium: row text at x=1539 on a 563px page), so the cells are measured as well.
+    if ((node as Element).tagName === 'TR') for (const cell of (node as Element).children) rects.push(...cell.getClientRects());
+  }
   else { const range = document.createRange(); range.selectNode(node); rects = [...range.getClientRects()]; }
   return rects.filter((r) => r.width || r.height);
 }
@@ -38,7 +47,7 @@ export function columnAwareFirstOverflowingChild(this: PagedLayoutLike, node: El
     for (let i = 0; i < rects.length; i++) {
       const r = rects[i], last = i === rects.length - 1;
       const bottom = Math.floor(r.bottom + (last ? bottomMargin + (node.lastChild === child ? parentBottomPaddingBorder : 0) : 0));
-      if (Math.ceil(r.left) < bLeft || Math.floor(r.right) > bRight || Math.ceil(r.top) < bTop || bottom > bBottom) return child;
+      if (Math.ceil(r.left) < bLeft || Math.floor(r.right) > bRight || Math.ceil(r.top) < bTop || bottom > bBottom - BOTTOM_SLACK) return child;
     }
   }
   return result;

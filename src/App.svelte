@@ -55,12 +55,12 @@
   let session = $state(0);
   let conflicts = $state<string[]>([]); // manifest paths changed on disk while they also have unsaved edits here
   function say(text:string, kind:'info'|'ok'|'warn'|'error'='info') { message = text; messageKind = kind; }
-  function selectDocument(index:number) {
+  function selectDocument(index:number, reveal=true) {
     if(!openTabs.includes(index)) openTabs=[...openTabs,index];
     if(index===-1) tab='CSS'; else {
       selected=index;tab='Markdown';
       // Show the start of this document in the pages (the preview keeps rendering the whole publication and is not re-rendered for this).
-      void tick().then(()=>{ if(view==='workspace'&&preview&&previewMode==='pages') void scheduler?.reveal({doc:index,line:1}); });
+      if(reveal) void tick().then(()=>{ if(view==='workspace'&&preview&&previewMode==='pages') void scheduler?.reveal({doc:index,line:1}); });
     }
   }
   function closeDocument(index:number) {
@@ -486,7 +486,7 @@
   }
   async function onPageClick(c: ClickInfo) {
     if (c.doc >= book.sections.length) return;
-    selectDocument(c.doc); await tick();
+    selectDocument(c.doc, false); await tick(); // the reader is already looking at this spot: do not scroll the pages away from it
     editors[c.doc]?.revealLine(c.line);
     if (c.image) {
       const found = imageLocation({ doc: c.doc, line: c.line, index: c.image.index });

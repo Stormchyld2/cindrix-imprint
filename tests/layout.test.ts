@@ -32,8 +32,8 @@ describe('layout settings', () => {
     expect(css).toMatch(/\.column-break \{ break-after: column; \}/);
     const html = renderDocument('One\n\n\\pagebreak\n\nTwo\n\n\\column\n\nThree');
     expect(html).toContain('class="page-break"></div>');
-    expect(html).toContain('class="column-break"></div>');
-    expect(html).not.toMatch(/style="break-after/);
+    expect(html).toContain('class="column-break" style="break-after: column"></div>'); // Paged.js drops column breaks from CSS, so this one stays inline
+    expect(html).not.toMatch(/page-break" style=/); // page breaks must come from CSS; column breaks are the one inline exception
   });
   it('marks sections with their type, columns and start', () => {
     expect(sectionClass(parseLayout({ columns: 2 }), { type: 'chapter', columns: 1 })).toBe('doc type-chapter cols-1 start-page');
