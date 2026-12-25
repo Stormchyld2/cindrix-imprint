@@ -50,10 +50,7 @@ pub fn run() {
             books::choose_library_location,
             books::refresh_library,
             books::open_library_book,
-            books::create_collection,
-            books::render_book,
-            books::sample_pdf,
-            books::bundled_engine
+            books::create_collection
         ])
         .run(tauri::generate_context!())
         .expect("Cindrix Imprint failed to start");

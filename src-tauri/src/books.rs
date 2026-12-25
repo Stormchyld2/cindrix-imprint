@@ -433,58 +433,6 @@ pub async fn create_collection(author:String,page_size:String) -> Result<Option<
     Ok(Some(CollectionResult {library:scan_library(&root)?,created,errors}))
 }
 
-#[tauri::command]
-pub async fn render_book(root:String, expected:String, section:Option<usize>, export:bool, drafts:Vec<String>, stylesheet:String) -> Result<Option<Vec<u8>>,String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let engine_root=bundled_engine()?.ok_or("Integrated renderer missing; extract the complete portable package.")?;
-        let demo=root.is_empty();
-        let root=if demo {Path::new(&engine_root).join("prototype")} else {Path::new(&root).to_path_buf()};
-        let root=root.canonicalize().map_err(|e|e.to_string())?;
-        let book=read_book(&root)?;
-        if !demo && fs::read_to_string(resolve(&root,"book.json")?).map_err(|e|e.to_string())? != expected {return Err("Manifest changed; reopen book.".into());}
-        if section.is_some_and(|i|i>=book.sections.len()) {return Err("Invalid section".into());}
-        let engine=Path::new(&engine_root).canonicalize().map_err(|e|e.to_string())?;
-        let runner=resolve(&engine,"scripts/render-book.mjs")?;
-        let work=tempfile::tempdir().map_err(|e|e.to_string())?;
-        if drafts.len()!=book.sections.len(){return Err("Draft count does not match book".into());}
-        fs::write(work.path().join("drafts.json"),serde_json::to_vec(&serde_json::json!({"drafts":drafts,"stylesheet":stylesheet})).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
-        let bundled_node=engine.join("node.exe");
-        let mut cmd=if bundled_node.is_file() {std::process::Command::new(bundled_node)} else {std::process::Command::new("node")};
-
-        cmd.arg(runner).arg(&root).arg(work.path()).arg(section.map(|i|i.to_string()).unwrap_or_else(||"all".into())).current_dir(&engine);
-        #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
-        let output=cmd.output().map_err(|e|format!("Cannot start Node.js renderer: {e}"))?;
-        if !output.status.success() {
-            let diagnostic=format!("Renderer exit {}\nSTDOUT:\n{}\nSTDERR:\n{}",output.status,String::from_utf8_lossy(&output.stdout),String::from_utf8_lossy(&output.stderr));
-            let log=std::env::temp_dir().join("cindrix-imprint-render-error.log");
-            let _=fs::write(&log,&diagnostic);
-            return Err(format!("{}\nDiagnostic log: {}",diagnostic.chars().take(6000).collect::<String>(),log.display()));
-        }
-        let pdf=fs::read(work.path().join("publication.pdf")).map_err(|e|e.to_string())?;
-        if !pdf.starts_with(b"%PDF-") {return Err("Renderer did not produce a PDF".into());}
-        if export {
-            let Some(path)=rfd::FileDialog::new().set_title("Save rendered PDF").add_filter("PDF",&["pdf"]).set_file_name("publication.pdf").save_file() else {return Ok(None)};
-            let mut file=fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|format!("Cannot save PDF (choose a new filename): {e}"))?;
-            file.write_all(&pdf).map_err(|e|e.to_string())?;
-        }
-        Ok(Some(pdf))
-    }).await.map_err(|e|e.to_string())?
-}
-#[tauri::command]
-pub fn bundled_engine() -> Result<Option<String>,String> {
-    let exe=std::env::current_exe().map_err(|e|e.to_string())?;
-    let root=exe.parent().ok_or("Missing executable parent")?.join("engine");
-    if !root.is_dir() {return Ok(None);}
-    let root=root.canonicalize().map_err(|e|e.to_string())?;
-    for file in ["node.exe","scripts/render-book.mjs","node_modules/@vivliostyle/cli/package.json","browser-path.txt","prototype/book.json"] {resolve(&root,file)?;}
-    Ok(Some(root.to_str().ok_or("Invalid engine path")?.into()))
-}
-#[tauri::command]
-pub fn sample_pdf() -> Result<Vec<u8>,String> {
-    let exe=std::env::current_exe().map_err(|e|e.to_string())?;
-    fs::read(exe.parent().ok_or("Missing executable parent")?.join("engine/reference.pdf")).map_err(|e|format!("Reference PDF unavailable: {e}"))
-}
-
 const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
 fn is_image(name: &str) -> bool { Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str())) }
 /// Copies dropped image bytes into the book's `artwork/` folder and returns the book-relative path. Never overwrites an existing file.

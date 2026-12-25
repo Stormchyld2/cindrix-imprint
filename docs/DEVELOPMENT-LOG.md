@@ -91,3 +91,7 @@ Owner requires successful native validation before another test build. Fixed-por
 
 ## 2026-12-25 — Separate validation from packaging
 Run 51802914743 launched and maximized Imprint, but WebView2 process command line lacked the requested remote debugging flags; DevToolsActivePort was absent. Owner approved validation-only PR workflow, explicit manual packaging after native success. This checkpoint changes workflow sequencing only; CDP attachment remains unresolved. Renderer consolidation approved and queued, not implemented.
+
+
+## 2026-12-25 — Renderer retirement checkpoint 1
+Remove obsolete frontend PDF refresh, readiness and render commands; remove backend renderer discovery, subprocess and sample PDF commands. Preserve book and artwork operations, PDF.js viewer and existing Paged.js scheduler. Scheduler reports actual lifecycle status to shared header and publishing center. PDF export explicitly disabled. Dependency/script retirement and native validation pending; no claim of completion.

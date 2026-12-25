@@ -8,6 +8,7 @@ export type PageAction =
   | ({ type: 'edit' } & Pos)
   | { type: 'drop'; art: string | null; files: { name: string; bytes: ArrayBuffer }[]; to: Pos | null; after: boolean; side: 'left' | 'right' | 'center' };
 export interface RenderInfo { pages: number; renderMs: number; error?: string; }
+export type PreviewStatus = 'Initializing' | 'Ready' | 'Rendering' | 'Rendered' | 'Preview outdated' | 'Rendering error';
 export type ZoomMode = 'width' | 'page' | number;
 let nextId = 1;
 
@@ -19,13 +20,13 @@ class FrameJob {
   private ready: Promise<void>;
   private waiting = new Map<string, (m: any) => void>();
   private abort = new AbortController();
-  constructor(host: HTMLElement, private onClick: (c: ClickInfo) => void, private onAction: (a: PageAction) => void, url: string) {
+  constructor(host: HTMLElement, private onClick: (c: ClickInfo) => void, private onAction: (a: PageAction) => void, url: string, onReady: () => void) {
     this.el = document.createElement('iframe');
     this.el.src = url;
     this.el.title = 'Page preview';
     this.el.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;visibility:hidden';
     let res!: () => void; this.ready = new Promise((r) => (res = r));
-    this.waiting.set('ready', () => res());
+    this.waiting.set('ready', () => { res(); onReady(); });
     this.onMsg = this.onMsg.bind(this);
     window.addEventListener('message', this.onMsg);
     host.appendChild(this.el);
@@ -71,10 +72,11 @@ export class PreviewScheduler {
   private zoom: ZoomMode = 'width';
   private disposed = false;
   private latest: { body: string; css: string } | null = null;
-  constructor(private host: HTMLElement, private onUpdate: (i: RenderInfo) => void, private onClick: (c: ClickInfo) => void, private onAction: (a: PageAction) => void, public debounceMs = 350, private url = '/preview-frame.html') {}
+  constructor(private host: HTMLElement, private onUpdate: (i: RenderInfo) => void, private onClick: (c: ClickInfo) => void, private onAction: (a: PageAction) => void, public debounceMs = 350, private url = '/preview-frame.html', private onStatus: (status: PreviewStatus) => void = () => {}) {}
   request(body: string, css: string, delay = this.debounceMs) {
     if (this.disposed) return;
     this.latest = { body, css };
+    this.onStatus('Preview outdated');
     this.inflight?.job.destroy(); this.inflight = null;
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => { this.timer = undefined; void this.start(); }, delay);
@@ -83,7 +85,8 @@ export class PreviewScheduler {
     if (!this.latest || this.disposed || !this.host.isConnected) return;
     if (this.inflight) { this.inflight.job.destroy(); this.inflight = null; }
     const gen = ++this.gen, { body, css } = this.latest;
-    const job = new FrameJob(this.host, this.onClick, this.onAction, this.url);
+    this.onStatus('Initializing');
+    const job = new FrameJob(this.host, this.onClick, this.onAction, this.url, () => { if (this.inflight?.gen === gen) { this.onStatus('Ready'); this.onStatus('Rendering'); } });
     this.inflight = { job, gen };
     const kept = this.front ? await this.front.getAnchor().catch(() => null) : null;
     const anchor = kept?.pos ?? null, selection = kept?.selection ?? this.pendingSelection;
@@ -92,10 +95,10 @@ export class PreviewScheduler {
     const info = await job.render(body, css, anchor, selection).catch(err => ({ pages: 0, renderMs: 0, error: String(err) }));
     if (job.destroyed || !info || this.inflight?.gen !== gen) return; // cancelled or stale
     this.inflight = null;
-    if (info.error) { job.destroy(); this.onUpdate(info); return; } // keep the last good pages on screen
+    if (info.error) { job.destroy(); this.onStatus('Rendering error'); this.onUpdate(info); return; } // keep the last good pages on screen
     job.setZoom(this.zoom); job.show();
     const old = this.front; this.front = job; old?.destroy();
-    this.onUpdate(info);
+    this.onStatus('Rendered'); this.onUpdate(info);
   }
   setZoom(zoom: ZoomMode) { this.zoom = zoom; this.front?.setZoom(zoom); }
   reveal(pos: Pos) { return this.front?.reveal(pos).catch(() => false) ?? Promise.resolve(false); }

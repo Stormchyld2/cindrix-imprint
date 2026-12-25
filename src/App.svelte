@@ -13,7 +13,7 @@
   import { parseAttrs, updateImageInLine, locateImage, type ImageAttrs } from './lib/image-attrs';
   import { BLOCK_CSS } from './lib/snippets';
   import { insertImage, moveImage, removeImage, imageMarkdown, blockEnd } from './lib/image-edit';
-  import { PreviewScheduler, type ClickInfo, type PageAction, type Sel } from './lib/preview-client';
+  import { PreviewScheduler, type ClickInfo, type PageAction, type Sel, type PreviewStatus } from './lib/preview-client';
   import { tick } from 'svelte';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
@@ -41,7 +41,6 @@
   let root = $state('');
   let busy = $state(false);
   let saving = $state(false);
-  let rendering = $state(false);
   let message = $state('');
   let messageKind = $state<'info'|'ok'|'warn'|'error'>('info');
   let drafts = $state(rawSample.map(toEditorText));
@@ -49,11 +48,7 @@
   let selected = $state(0);
   let openTabs = $state<number[]>([0]);
   let session = $state(0);
-  let autoRefresh = $state(true);
-  let renderedSignature = $state('');
-  let attemptedSignature = $state('');
   let conflicts = $state<string[]>([]); // manifest paths changed on disk while they also have unsaved edits here
-  let signature = $derived(JSON.stringify([session,drafts,stylesheet]));
   function say(text:string, kind:'info'|'ok'|'warn'|'error'='info') { message = text; messageKind = kind; }
   function selectDocument(index:number) {
     if(!openTabs.includes(index)) openTabs=[...openTabs,index];
@@ -72,8 +67,6 @@
   let view = $state<'dashboard'|'workspace'|'publish'|'library'>('dashboard');
   let sidebar = $state(true);
   let preview = $state(true);
-  let engineReady = $state(false);
-  let engineStatus = $state('Checking integrated renderer…');
   let pdfData = $state.raw<Uint8Array|null>(null);
   let dirtyDocs = $derived([...book.sections.map((_,i)=>i), -1].filter(i=>documentDirty(i)));
   let dirty = $derived(dirtyDocs.length>0);
@@ -98,7 +91,7 @@
     manifest = result.manifest; root = result.root; selected = 0; tab = 'Markdown'; openTabs=[0]; session++;
     conflicts = []; manifestChanged = false;
     pdfData = null;
-    renderedSignature='';attemptedSignature='';
+    renderStatus = 'Preview outdated';
   }
 
   // ---- saving -------------------------------------------------------------------------------------------------
@@ -301,6 +294,7 @@
   let previewHost = $state<HTMLDivElement>();
   let scheduler: PreviewScheduler | undefined;
   let zoomMode = $state<'width'|'page'|number>('width');
+  let renderStatus = $state<PreviewStatus>('Initializing');
   let pageInfo = $state('');
   let pageError = $state('');
   let imageUrls = $state<Record<string,string>>({});
@@ -329,10 +323,10 @@
   $effect(() => {
     const host = previewHost;
     if (!host || view !== 'workspace' || !preview || previewMode !== 'pages') return;
-    const instance = new PreviewScheduler(host, i => { pageError = i.error ?? ''; if (!i.error) pageInfo = `${i.pages} page${i.pages === 1 ? '' : 's'} · rendered in ${i.renderMs} ms`; }, onPageClick, onPageAction);
+    const instance = new PreviewScheduler(host, i => { pageError = i.error ?? ''; if (!i.error) pageInfo = `${i.pages} page${i.pages === 1 ? '' : 's'} · rendered in ${i.renderMs} ms`; }, onPageClick, onPageAction, 350, '/preview-frame.html', status => { renderStatus = status; });
     scheduler = instance;
     pageInfo = 'Rendering…'; pageError = '';
-    return () => { instance.destroy(); if (scheduler === instance) scheduler = undefined; };
+    return () => { instance.destroy(); if (scheduler === instance) { scheduler = undefined; renderStatus = 'Preview outdated'; } };
   });
   $effect(() => {
     if (!previewHost || view !== 'workspace' || !preview || previewMode !== 'pages') return;
@@ -448,9 +442,6 @@
   }
 
   onMount(() => {
-    void invoke<string|null>('bundled_engine').then(result => {
-      engineReady=!!result;engineStatus=result?'PDF engine found':'Live preview and PDF export are not available in this development build (no rendering engine is bundled).';
-    }).catch(error=>{engineStatus=String(error);});
     void loadRemembered();
     let stop: (() => void) | undefined;
     void listen('close-requested', () => { closeAsk = true; }).then(f => { stop = f; }).catch(() => {});
@@ -460,26 +451,6 @@
   });
   async function closeSaved() { if (await saveAll()) { closeAsk = false; await invoke('exit_app'); } else closeAsk = false; }
   async function closeDiscard() { await invoke('set_unsaved', { unsaved: false }); await invoke('exit_app'); }
-  $effect(()=>{
-    const current=signature;
-    if(!autoRefresh||!engineReady||busy||view!=='workspace'||!preview||current===renderedSignature||current===attemptedSignature)return;
-    const timer=setTimeout(()=>{void render(false);},1200);
-    return ()=>clearTimeout(timer);
-  });
-  async function render(exportPdf:boolean, chapterOnly=false) {
-    if (!engineReady) { say('PDF export is not available in this development build. No file was produced.', 'warn'); return; }
-    if (busy) return;
-    const current=signature;
-    if(!chapterOnly)attemptedSignature=current;
-    busy=true;rendering=true;say('Rendering publication…');
-    try {
-      const result=await invoke<number[]|null>('render_book',{root,expected:manifest,section:chapterOnly?selected:null,export:exportPdf,drafts:[...drafts],stylesheet});
-      if (!result) {say('Export canceled. No file was produced.', 'warn');return;}
-      pdfData=new Uint8Array(result);
-      if(!chapterOnly)renderedSignature=current;
-      preview=true;say(exportPdf?'PDF saved.':'Preview rendered.', 'ok');
-    } catch(error) {say(String(error), 'error');} finally {rendering=false;busy=false;}
-  }
   async function openPdf(event: Event) {
     const file = (event.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
@@ -507,7 +478,7 @@
     <button class:active={view==='workspace'} onclick={()=>view='workspace'}><BookOpen size={17}/> Workspace</button>
     <button class:active={view==='publish'} onclick={()=>view='publish'}><Layers size={17}/> Publishing</button>
   </nav>
-  <div class="header-status"><span class:ready={engineReady} class="dot"></span>{engineReady?'PDF export ready':'PDF export unavailable'}</div>
+  <div class="header-status"><span class:ready={renderStatus==='Ready'||renderStatus==='Rendered'} class="dot"></span>Paged.js: {renderStatus}</div>
 </header>
 {#if creating}
   <section class="new-book" aria-label="Create book">
@@ -559,13 +530,13 @@
 {:else if view==='publish'}
   <main class="dashboard"><div class="dashboard-inner"><div class="eyebrow">OUTPUT &amp; VALIDATION</div><h1>Publishing center</h1><p class="lede">{book.title} · {book.sections.length} sections</p>
   <div class="publish-grid">
-    <section><h2>Rendering engine</h2><p>{engineStatus}</p>{#if !engineReady}<p class="muted">You can still write, save and organise your manuscript. Opening an existing PDF still works.</p>{/if}</section>
+    <section><h2>Rendering engine</h2><p>Paged.js: {renderStatus}</p><p class="muted">Open the live preview to initialize and compose the publication.</p><button onclick={()=>{view='workspace';refreshPreview();}}>Render preview</button></section>
     <section><h2>Publication checks</h2><p>Checks the saved book package on disk.</p><button disabled={!root||busy} onclick={validateBook}>Validate book</button></section>
-    <section><h2>PDF output</h2><p>{engineReady?'Render the full publication or selected section.':'PDF export is unavailable in this development build. No file is produced.'}</p><div class="toolbar"><button title={engineReady?'':'No rendering engine in this build'} disabled={busy||!engineReady} onclick={()=>{view='workspace';void render(false);}}>Render preview</button><button class="primary" disabled={busy||!engineReady} onclick={()=>render(true)}>Export PDF</button><button disabled={busy||!engineReady} onclick={()=>render(true,true)}>Export section</button></div></section>
+    <section><h2>PDF output</h2><p>PDF export is unavailable in this development build. Existing PDFs can be opened in the PDF viewer.</p><div class="toolbar"><button class="primary" disabled>Export PDF</button><button disabled>Export section</button></div></section>
   </div></div></main>
 {/if}
 <div class="workspace-shell" hidden={view!=='workspace'}>
-<div class="workspace-toolbar"><div class="toolbar"><button aria-label="Toggle library" aria-pressed={sidebar} onclick={()=>sidebar=!sidebar}><PanelLeft size={17}/></button><strong>{book.title}</strong><span class="muted">/ Manuscript</span></div><div class="toolbar"><button disabled={saving} title={root?'Save current document (Ctrl+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save current document" onclick={saveCurrent}><Save size={16}/> Save</button><button disabled={saving} title={root?'Save all modified documents (Ctrl+Shift+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save all modified documents" onclick={saveAll}><SaveAll size={16}/> Save All{dirtyDocs.length?` (${dirtyDocs.length})`:''}</button><button onclick={downloadDraft}><FileDown size={16}/> Draft</button><button title="Refresh the page preview now (it also updates by itself while you type)" aria-label="Refresh page preview" onclick={refreshPreview}><RefreshCw size={16}/> Render</button><button class="primary" disabled={busy||!engineReady} title={engineReady?'Export PDF':'PDF export is unavailable in this development build'} onclick={()=>render(true)}>Export PDF</button><button aria-label="Toggle preview" aria-pressed={preview} onclick={()=>preview=!preview}><PanelRight size={17}/></button></div></div>
+<div class="workspace-toolbar"><div class="toolbar"><button aria-label="Toggle library" aria-pressed={sidebar} onclick={()=>sidebar=!sidebar}><PanelLeft size={17}/></button><strong>{book.title}</strong><span class="muted">/ Manuscript</span></div><div class="toolbar"><button disabled={saving} title={root?'Save current document (Ctrl+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save current document" onclick={saveCurrent}><Save size={16}/> Save</button><button disabled={saving} title={root?'Save all modified documents (Ctrl+Shift+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save all modified documents" onclick={saveAll}><SaveAll size={16}/> Save All{dirtyDocs.length?` (${dirtyDocs.length})`:''}</button><button onclick={downloadDraft}><FileDown size={16}/> Draft</button><button title="Refresh the page preview now (it also updates by itself while you type)" aria-label="Refresh page preview" onclick={refreshPreview}><RefreshCw size={16}/> Render</button><button class="primary" disabled title="PDF export is unavailable in this development build">Export PDF</button><button aria-label="Toggle preview" aria-pressed={preview} onclick={()=>preview=!preview}><PanelRight size={17}/></button></div></div>
 <div class="workspace">
   {#if sidebar}
     <aside class="library">
@@ -693,7 +664,7 @@
 </div>
 
 </div>
-<div class="app-status {messageKind}" role="status"><span>{rendering?'Rendering…':busy?'Working…':saving?'Saving…':dirty?'Unsaved changes':'Ready'}</span><span class="msg">{message}</span></div>
+<div class="app-status {messageKind}" role="status"><span>{renderStatus==='Rendering'?'Rendering…':busy?'Working…':saving?'Saving…':dirty?'Unsaved changes':'Ready'}</span><span class="msg">{message}</span></div>
 {#if dialog}
   <div class="modal-backdrop" role="presentation" onkeydown={(e)=>{if(e.key==='Escape')dialog=null;}}>
     <form class="modal" role="dialog" aria-modal="true" aria-label={dialog.mode==='rename'?'Rename':'Add'} onsubmit={(e)=>{e.preventDefault();void submitDialog();}}>

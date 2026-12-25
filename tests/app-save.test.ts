@@ -20,7 +20,6 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (cmd: string, args: any = {}) => {
     calls.push({ cmd, args });
     switch (cmd) {
-      case "bundled_engine": return null;
       case "load_library": return null;
       case "set_unsaved": return null;
       case "create_book":

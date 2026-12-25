@@ -113,3 +113,7 @@ Tauri 2.13.1, Svelte 5.63.0.
 
 ### Current verification override — 2026-12-25
 Windows portable launch and owner manuscript persistence tests passed; live preview at d3ade64 renders styled content but fails viewport fit and remount. Targeted lifecycle/zoom repair authorized; native interactive acceptance pending. Historical Windows-unverified statements above refer to the initial shell, not current builds.
+
+
+### Renderer consolidation — owner approved, in progress
+Paged.js sole active composition controller; frontend and Rust legacy PDF command retirement checkpoint. Dependency lockfile, archived script disposition, native testing and regression closure remain pending. PDF export separate and unavailable. No portable package authorized.
