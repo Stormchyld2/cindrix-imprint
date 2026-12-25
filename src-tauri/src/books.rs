@@ -67,7 +67,14 @@ pub fn save_source_inner(root: &str, path: &str, expected: &str, content: &str) 
     temp.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
     temp.as_file().sync_all().map_err(|e| e.to_string())?;
     if fs::read_to_string(&file).map_err(|e| e.to_string())? != expected { return Err("File changed during save.".into()); }
-    temp.persist(&file).map_err(|e| format!("Could not replace {}: {}", file.display(), e.error))?;
+    if let Err(replace_error) = temp.persist(&file) {
+        // Windows refuses to replace a file another program holds open (editors, indexers, antivirus). Fall back to
+        // writing the existing file in place; the read-back below still proves the content.
+        let mut target = fs::OpenOptions::new().write(true).truncate(true).open(&file)
+            .map_err(|e| format!("Could not replace {}: {} (and could not write it in place: {e})", file.display(), replace_error.error))?;
+        target.write_all(content.as_bytes()).and_then(|_| target.sync_all())
+            .map_err(|e| format!("Could not write {}: {e}", file.display()))?;
+    }
     let written = fs::read(&file).map_err(|e| format!("Saved, but could not verify {}: {e}", file.display()))?;
     if written != content.as_bytes() { return Err(format!("Verification failed: {} does not contain the saved text.", file.display())); }
     Ok(SaveResult { path: display_path(&file), bytes: written.len() })
