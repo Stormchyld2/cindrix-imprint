@@ -95,3 +95,7 @@ Run 51802914743 launched and maximized Imprint, but WebView2 process command lin
 
 ## 2026-12-25 — Renderer retirement checkpoint 1
 Remove obsolete frontend PDF refresh, readiness and render commands; remove backend renderer discovery, subprocess and sample PDF commands. Preserve book and artwork operations, PDF.js viewer and existing Paged.js scheduler. Scheduler reports actual lifecycle status to shared header and publishing center. PDF export explicitly disabled. Dependency/script retirement and native validation pending; no claim of completion.
+
+
+## 2026-12-25 — Renderer retirement checkpoint 2
+Removed root Vivliostyle CLI dependency and pruned lockfile graph from 903 to 205 reachable package entries (including root), preserving retained locked versions and metadata. All required dependency edges resolved in static traversal; npm ci validation pending. Archived original and modified CLI scripts and unchanged configuration; updated migration register. No PDF export replacement or portable package.
