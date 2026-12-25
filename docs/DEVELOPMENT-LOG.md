@@ -99,3 +99,7 @@ Remove obsolete frontend PDF refresh, readiness and render commands; remove back
 
 ## 2026-12-25 — Renderer retirement checkpoint 2
 Removed root Vivliostyle CLI dependency and pruned lockfile graph from 903 to 205 reachable package entries (including root), preserving retained locked versions and metadata. All required dependency edges resolved in static traversal; npm ci validation pending. Archived original and modified CLI scripts and unchanged configuration; updated migration register. No PDF export replacement or portable package.
+
+
+## 2026-12-25 — Native CDP validation checkpoint
+Tauri 2.13.1 / Wry 0.58.2: validation-only Cargo feature and window config, programmatic arguments preserving observed Wry defaults, isolated target directory, nonzero loopback port, endpoint-first attachment, three exit categories and process diagnostics. Production builds use the normal config and target directory. Runner token groups captured; alternate elevation not tested. Native compilation and execution pending. Port allocation has a release-to-launch race; bounded bind-conflict retry remains pending.

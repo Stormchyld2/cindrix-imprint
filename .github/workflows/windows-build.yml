@@ -37,33 +37,51 @@ jobs:
       - name: Run Rust backend tests
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Compile native validation executable
-        run: npx tauri build --no-bundle -- --locked
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/imprint-validation-target
+        run: npx tauri build --config src-tauri/tauri.validation.conf.json --features cdp-validation --no-bundle -- --locked
       - name: Launch check and native preview check (real app, real WebView2)
         id: native
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $target = (Resolve-Path src-tauri/target/release/cindrix-imprint.exe).Path
+          $target = (Resolve-Path (Join-Path $env:RUNNER_TEMP 'imprint-validation-target/release/cindrix-imprint.exe')).Path
           Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class W{[DllImport("user32.dll")]public static extern bool IsZoomed(IntPtr h);}'
           npm install --no-save --no-package-lock playwright-core@1.49.1
           # Let a script attach to the app's WebView2 over its remote-debugging port.
           $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP "imprint-webview-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=0 --remote-debugging-address=127.0.0.1'
+          Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
+          $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+          $listener.Start()
+          $env:IMPRINT_CDP_PORT = [string]$listener.LocalEndpoint.Port
+          $listener.Stop()
           New-Item -ItemType Directory -Force $env:WEBVIEW2_USER_DATA_FOLDER | Out-Null
-          $p = Start-Process -FilePath $target -PassThru
-          Start-Sleep -Seconds 8
-          if ($p.HasExited) { throw "Application exited early with code $($p.ExitCode)" }
-          $p.Refresh()
-          Write-Host "Running. Window title: $($p.MainWindowTitle). Maximized (IsZoomed): $([W]::IsZoomed($p.MainWindowHandle))"
           $report = Join-Path $env:RUNNER_TEMP 'native-check.txt'
-          node scripts/native-preview-check.cjs $report
-          $code = $LASTEXITCODE
-          if ($code -ne 0) {
-            Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedgewebview2|cindrix-imprint' } | Select-Object Name,ProcessId,CommandLine | Format-List
-            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-            throw "Native preview check failed (exit $code)"
+          $diag = Join-Path $env:RUNNER_TEMP 'native-check.diagnostics.txt'
+          $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+          $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+          @("Validation feature: cdp-validation", "Port: $env:IMPRINT_CDP_PORT", "Runner administrator token: $($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))", "Alternate elevation context: not-tested-in-runner") | Set-Content $diag
+          whoami /groups | Add-Content $diag
+          $p = $null
+          try {
+            $p = Start-Process -FilePath $target -PassThru
+            Start-Sleep -Seconds 5
+            $p.Refresh()
+            if ($p.HasExited) { throw "Validation application exited early: $($p.ExitCode)" }
+            "Host PID: $($p.Id); maximized: $([W]::IsZoomed($p.MainWindowHandle))" | Add-Content $diag
+            node scripts/native-preview-check.cjs $report
+            $code = $LASTEXITCODE
+            "Native check exit: $code (0 pass, 1 listener, 2 attachment, 3 regression)" | Add-Content $diag
+            if ($code -ne 0) { throw "Native validation failed: $code" }
+          } finally {
+            Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedgewebview2|cindrix-imprint' } | Select-Object Name,ProcessId,ParentProcessId,CommandLine | Format-List | Out-String | Add-Content $diag
+            $argsFile = Join-Path $env:WEBVIEW2_USER_DATA_FOLDER 'validation-args.txt'
+            if (Test-Path $argsFile) { Get-Content $argsFile | Add-Content $diag }
+            if ($p -and !$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
           }
-          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+      - name: Compile production portable executable
+        if: env.PACKAGE == 'portable'
+        run: npx tauri build --no-bundle -- --locked
       - name: Build installers after validation
         if: env.PACKAGE == 'installer' || env.PACKAGE == 'both'
         run: npx tauri build -- --locked
@@ -78,7 +96,7 @@ jobs:
           cargo metadata --locked --format-version 1 --manifest-path src-tauri/Cargo.toml | ConvertFrom-Json |
             ForEach-Object { $_.packages } | Sort-Object name |
             ForEach-Object { "{0} {1}: {2}" -f $_.name, $_.version, $_.license } | Set-Content out/notices/cargo-licenses.txt
-          Set-Content out/notices/README.txt "Generated lists of declared licences. They are not a legal review. The npm list covers production dependencies and is over-inclusive: @vivliostyle/cli (AGPL-3.0) is a dependency of the inherited PDF script but is not bundled in this package. Microsoft Edge WebView2 is a system component, not included."
+          Set-Content out/notices/README.txt "Generated lists of declared licences. They are not a legal review. The npm list covers production dependencies. Microsoft Edge WebView2 is a system component, not included."
       - name: Assemble portable folder
         if: env.PACKAGE == 'portable' || env.PACKAGE == 'both'
         shell: pwsh
@@ -103,8 +121,8 @@ jobs:
       - name: Build report
         shell: pwsh
         run: |
-          $lines = @("# Windows build report", "", "**DEVELOPMENT BUILD.** PDF rendering is unavailable (engine not bundled). This is not a fully functional publishing release.", "", "Package requested: $env:PACKAGE", "Commit: $env:GITHUB_SHA", "")
-          Get-ChildItem out -Recurse -File | Where-Object { $_.FullName -notmatch 'CindrixImprint-portable\\' -and $_.FullName -notmatch '\\notices\\' } | ForEach-Object {
+          $lines = @("# Windows build report", "", "**DEVELOPMENT BUILD.** PDF export is unavailable. This is not a fully functional publishing release.", "", "Package requested: $env:PACKAGE", "Commit: $env:GITHUB_SHA", "")
+          Get-ChildItem out -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch 'CindrixImprint-portable\\' -and $_.FullName -notmatch '\\notices\\' } | ForEach-Object {
             $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
             $lines += "- $($_.Name) ($([math]::Round($_.Length/1MB,2)) MB) SHA-256 $h"
           }

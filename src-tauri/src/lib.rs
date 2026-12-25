@@ -18,6 +18,18 @@ pub fn run() {
     tauri::Builder::default()
         .manage(UnsavedChanges::default())
         .setup(|app| {
+            #[cfg(all(windows, feature = "cdp-validation"))]
+            {
+                let port: u16 = std::env::var("IMPRINT_CDP_PORT")?.parse()?;
+                if port == 0 { return Err("Validation requires a nonzero CDP port".into()); }
+                let profile = std::path::PathBuf::from(std::env::var("WEBVIEW2_USER_DATA_FOLDER")?);
+                let config = app.config().app.windows.iter().find(|w| w.label == "main").ok_or("Missing main window configuration")?;
+                if config.create || config.additional_browser_args.is_some() { return Err("Unexpected validation window configuration".into()); }
+                let args = format!("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --remote-debugging-port={port} --remote-debugging-address=127.0.0.1");
+                std::fs::write(profile.join("validation-args.txt"), &args)?;
+                tauri::WebviewWindowBuilder::from_config(app, config)?
+                    .additional_browser_args(&args).data_directory(profile).build()?;
+            }
             // `maximized: true` in tauri.conf.json is not reliably honoured on Windows, so maximize explicitly.
             if let Some(window) = app.get_webview_window("main") { let _ = window.maximize(); }
             Ok(())

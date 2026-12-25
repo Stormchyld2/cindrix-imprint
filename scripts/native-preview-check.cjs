@@ -1,39 +1,32 @@
 // Drives the REAL Tauri app through WebView2's remote-debugging port (CI on Windows). Requires playwright-core and the app
 // started with an isolated WebView2 profile and dynamic debugging port. Exit code 1 if the preview does not work.
 let pw; try { pw = require('playwright-core'); } catch { pw = require('playwright'); } const { chromium } = pw; const fs = require('fs');
+let stage = 'cdp-listener-initialization-failure';
 const out = []; const log = (m) => { out.push(m); console.log(m); };
 (async () => {
   let ok = true; const check = (name, pass, extra = '') => { log(`${pass ? 'PASS' : 'FAIL'} ${name} ${extra}`); ok = ok && pass; };
-  const path = require('path');
-  const profile = process.env.WEBVIEW2_USER_DATA_FOLDER;
-  if (!profile) throw new Error('Missing isolated WebView2 profile');
-  const findPort = (dir, depth = 0) => {
-    if (depth > 4) return null;
+  const port = Number(process.env.IMPRINT_CDP_PORT);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid validation port');
+  const endpoint = 'http://127.0.0.1:' + port;
+  let version;
+  for (let i = 0; i < 45; i++) {
     try {
-      const file = path.join(dir, 'DevToolsActivePort');
-      if (fs.existsSync(file)) return fs.readFileSync(file, 'utf8').trim().split(/\r?\n/);
-      for (const e of fs.readdirSync(dir, { withFileTypes: true })) if (e.isDirectory()) {
-        const found = findPort(path.join(dir, e.name), depth + 1); if (found) return found;
-      }
-    } catch { /* profile still starting */ }
-    return null;
-  };
-  let browser, lastError = 'DevToolsActivePort not created';
-  for (let i = 0; i < 60 && !browser; i++) {
-    const port = findPort(profile);
-    if (port && /^\d+$/.test(port[0])) {
-      try { browser = await chromium.connectOverCDP('http://127.0.0.1:' + port[0], { timeout: 3000 }); }
-      catch (e) { lastError = String(e); }
-    }
-    if (!browser) await new Promise(r => setTimeout(r, 1000));
+      const response = await fetch(endpoint + '/json/version', { signal: AbortSignal.timeout(1500) });
+      if (response.ok) { const value = await response.json(); if (value.webSocketDebuggerUrl) { version = value; break; } }
+    } catch {}
+    await new Promise(r => setTimeout(r, 1000));
   }
-  if (!browser) throw new Error('Could not attach to isolated WebView2: ' + lastError);
+  if (!version) throw new Error('CDP listener initialization failure');
+  log('CDP endpoint: ' + JSON.stringify(version));
+  stage = 'cdp-attachment-failure';
+  const browser = await chromium.connectOverCDP(endpoint, { timeout: 15000 });
   let page;
   for (let i = 0; i < 30 && !page; i++) {
     page = browser.contexts().flatMap(c => c.pages()).find(p => /^(https?:\/\/tauri\.localhost|tauri:\/\/localhost)/.test(p.url()));
     if (!page) await new Promise(r => setTimeout(r, 1000));
   }
   if (!page) throw new Error('No Imprint application page found');
+  stage = 'application-regression-failure';
   const errors = []; page.on('pageerror', (e) => errors.push(String(e))); page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
   log('app url: ' + page.url() + ' | user agent: ' + await page.evaluate(() => navigator.userAgent));
   await page.getByRole('button', { name: /Workspace/ }).first().click();
@@ -80,5 +73,5 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
   check('preview remount restores current manuscript and fit', await fits() && await frame().evaluate(() => document.body.innerText.includes('NATIVEPREVIEWCHECK')));
   await page.screenshot({ path: (process.argv[2] || 'native-check.txt').replace(/\.txt$/, '.png') }).catch(() => {});
   log(ok ? 'NATIVE PREVIEW CHECK PASSED' : 'NATIVE PREVIEW CHECK FAILED'); log('page errors: ' + JSON.stringify(errors.slice(0, 5)));
-  fs.writeFileSync(process.argv[2] || 'native-check.txt', out.join('\n')); await browser.close().catch(() => {}); process.exit(ok ? 0 : 1);
-})().catch(e => { log('FAIL ' + (e.stack || String(e))); fs.writeFileSync(process.argv[2] || 'native-check.txt', out.join('\n')); process.exit(1); });
+  fs.writeFileSync(process.argv[2] || 'native-check.txt', out.join('\n')); await browser.close().catch(() => {}); process.exit(ok ? 0 : 3);
+})().catch(e => { log('FAIL ' + stage + ': ' + (e.stack || String(e))); fs.writeFileSync(process.argv[2] || 'native-check.txt', out.join('\n')); process.exit(stage === 'cdp-listener-initialization-failure' ? 1 : stage === 'cdp-attachment-failure' ? 2 : 3); });
