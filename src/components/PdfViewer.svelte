@@ -10,7 +10,7 @@
  let thumbStart=$state(1);
  $effect(()=>{
    const source=data.slice();let active=true;doc=null;page=1;thumbStart=1;thumbnails={};error='';loading=true;
-   const task=getDocument({data:source,isEvalSupported:false}) /* mitigation for the npm-audit pdfjs-dist advisory: never evaluate font programs from a PDF; the library upgrade to 6.x is an owner decision */;
+   const task=getDocument({data:source});
    task.promise.then(d=>{if(active){doc=d;loading=false;}}).catch(e=>{if(active){error=String(e);loading=false;}});
    return ()=>{active=false;void task.destroy().catch(()=>{});};
  });
