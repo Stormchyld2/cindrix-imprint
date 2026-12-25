@@ -5,14 +5,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const [rootArg, workArg, sectionArg] = process.argv.slice(2);
-// Rust canonicalize emits extended-length Windows paths; browser and URL tooling
-// expect ordinary drive/UNC paths.
-function normalPath(p){
-  if(process.platform!=='win32')return p;
-  if(p.startsWith('\\\\?\\UNC\\'))return '\\\\'+p.slice(8);
-  if(p.startsWith('\\\\?\\'))return p.slice(4);
-  return p;
-}
+import { normalPath as normalPathFor } from './path-normalize.mjs';
+const normalPath = (p) => normalPathFor(p, process.platform);
 let root = realpathSync(normalPath(rootArg));
 const work = realpathSync(normalPath(workArg));
 function source(path) {

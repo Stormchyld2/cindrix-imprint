@@ -40,3 +40,16 @@ debug app builds and launches under Xvfb and shows the Imprint dashboard and edi
 Not working or not verified: PDF preview and export (the inherited engine expects a Windows portable package with
 node.exe and a bundled browser, so the app shows "Engine Offline"), anything on Windows, native file dialogs.
 The preview is still the inherited PDF preview; the paginated HTML preview is the next assignment.
+
+## 2026-12-25 (UTC): Migration closure
+
+- Merged `main` into the migration branch (README conflict; main's direction text kept).
+- `docs/inherited/MIGRATION-REGISTER.md` accounts for all 45 Blackbox files (10 identical, 6 modified, 8 relocated,
+  13 replaced by Imprint equivalents, 8 omitted); originals are archived inactive under
+  `docs/inherited/blackbox-publisher-a931f3e/`; `npm run verify:migration` checks the register.
+- Merged missing safeguards from the Blackbox `AGENTS.md` and `CODING-GUARDRAILS.md` into `AGENTS.md`.
+- Added `docs/CODE-REUSE-REGISTER.md`, `docs/PLUGIN-REGISTER.md`, `docs/CONTRADICTION-REVIEW.md`,
+  `docs/RENDERING-REGRESSION.md`, `docs/WINDOWS-PACKAGING.md`.
+- Windows workflow: Portable ZIP (default), Installer or Both; runs on pull requests as the single CI. Renderer-dependent
+  regression tests recorded as pending; the Windows path normaliser is extracted and unit-tested.
+- Inherited window settings restored (maximized, 900x600 minimum).

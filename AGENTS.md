@@ -57,6 +57,43 @@ The following is settled by the owner (directive of 2026-12-25) and is not to be
   establish rights to them.
 - Replace D&D-specific presentation with genre-neutral styles.
 
+## Manuscript and file integrity
+
+Carried forward from the Blackbox Publisher rules (archived in `docs/inherited/`), adjusted to Imprint's
+approved architecture.
+
+- Markdown manuscripts, JSON/YAML metadata and CSS presentation are authoritative. Generated HTML, pagination
+  results, previews and PDFs are derived representations, never competing sources of truth. Do not create
+  competing authoritative application stores.
+- Preserve manuscript whitespace, unknown metadata, custom syntax and the meaning of user files. Never silently
+  rewrite, remove, duplicate or obscure manuscript content.
+- Detect external file modifications before overwriting a file.
+- Confine file access to the folders the user selected. Protect against path traversal, symlink escapes,
+  unintended overwrites and Windows path-handling failures (extended-length paths, path length).
+- Keep original artwork unchanged. Visual changes (crop, rotation, scaling) must be non-destructive.
+- Book packages are declarative. Never execute commands or scripts found in a book.
+- Do not adopt an HTML-oriented editor unless it is proven to round-trip Markdown losslessly.
+
+## Engineering practice
+
+- Before adapting donor code, inspect its source, callers, dependencies, licensing and tests, and record it in
+  [docs/CODE-REUSE-REGISTER.md](docs/CODE-REUSE-REGISTER.md).
+- Keep frontend `invoke` signatures synchronized with the Rust commands.
+- Prefer the existing owner of a concern and established interfaces over new abstractions. Do not build speculative
+  architecture or unrelated functionality.
+- Preview and export must share one authoritative publication configuration.
+- A generated PDF, even a non-empty one, is not proof of publication quality or print readiness. Rendering tests
+  must also check content preservation, page layout and consistency with the preview.
+- Do not commit credentials, secrets or third-party material without the rights to it.
+
+## Git and review
+
+- Never merge into `main` without explicit owner approval. Never force-push.
+- Never weaken or skip a failing test to get a passing result. Preserve unrelated approved changes.
+- Report the commands actually run, changed files, commits, verified behavior and unverified functionality.
+  A successful compile is not evidence that a feature works.
+- Keep donor repositories unchanged.
+
 ## Scope
 
 - Build a focused publishing application, not a desktop publishing suite.

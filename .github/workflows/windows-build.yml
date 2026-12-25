@@ -1,11 +1,15 @@
 name: Windows build
-# Builds Cindrix Imprint for Windows. Manual runs choose the package type; Portable is the default.
-#   portable  : ZIP containing the application executable and a README (no installer)
-#   installer : NSIS and MSI installers
-#   both      : all of the above
-# Known limitation: the PDF engine (Node.js + Vivliostyle CLI + a browser) is NOT bundled, so PDF preview and
-# export report "Engine Offline". The original portable engine assembly is archived in
-# docs/inherited/blackbox-publisher-a931f3e/.github/workflows/windows-desktop.yml.archived and is not active.
+# Imprint's single CI workflow. It type-checks and tests the frontend, runs the Rust tests, builds the Tauri app for
+# Windows and packages it. Manual runs choose the package type; Portable is the default.
+#   portable  : ZIP with the application executable, notices and a README (no installer)
+#   installer : NSIS and MSI installers (the executable is built too)
+#   both      : everything
+# DEVELOPMENT BUILD: the PDF engine (Node.js + Vivliostyle CLI + a browser) is NOT bundled, so PDF preview and export
+# report "Engine Offline". The original portable engine assembly is archived, inactive, in
+# docs/inherited/blackbox-publisher-a931f3e/.github/workflows/windows-desktop.yml.archived. Renderer-dependent
+# regression tests are pending (docs/RENDERING-REGRESSION.md).
+# The inherited web-only (workspace.yml) and Linux prototype PDF (prototype.yml) workflows are archived; their
+# type-check (npm run check) and compile (tauri build runs vite build) steps are covered here.
 on:
   workflow_dispatch:
     inputs:
@@ -14,6 +18,10 @@ on:
         type: choice
         options: [portable, installer, both]
         default: portable
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: windows-latest
@@ -30,13 +38,25 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run verify:migration
-      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Build (executable only)
         if: env.PACKAGE == 'portable'
-        run: npx tauri build --no-bundle
+        run: npx tauri build --no-bundle -- --locked
       - name: Build (executable and installers)
         if: env.PACKAGE != 'portable'
-        run: npx tauri build
+        run: npx tauri build -- --locked
+      - name: Collect third-party notices
+        if: env.PACKAGE != 'installer'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force out/notices | Out-Null
+          npx --yes license-checker-rseidelsohn --production --excludePrivatePackages --json --out out/notices/npm-licenses.json
+          if ($LASTEXITCODE -ne 0) { throw 'npm licence listing failed' }
+          cargo metadata --locked --format-version 1 --manifest-path src-tauri/Cargo.toml | ConvertFrom-Json |
+            ForEach-Object { $_.packages } | Sort-Object name |
+            ForEach-Object { "{0} {1}: {2}" -f $_.name, $_.version, $_.license } | Set-Content out/notices/cargo-licenses.txt
+          Set-Content out/notices/README.txt "Generated lists of declared licences. They are not a legal review. The npm list covers production dependencies and is over-inclusive: @vivliostyle/cli (AGPL-3.0) is a dependency of the inherited PDF script but is not bundled in this package. Microsoft Edge WebView2 is a system component, not included."
       - name: Assemble portable ZIP
         if: env.PACKAGE != 'installer'
         shell: pwsh
@@ -45,8 +65,23 @@ jobs:
           $dir = New-Item -ItemType Directory -Path 'out/CindrixImprint-portable' -Force
           Copy-Item src-tauri/target/release/cindrix-imprint.exe $dir
           Copy-Item docs/WINDOWS-PACKAGING.md "$dir/README.md"
-          Copy-Item docs/inherited/blackbox-publisher-a931f3e/docs/THIRD-PARTY-LICENSES.md "$dir/INHERITED-THIRD-PARTY-LICENSES.md"
+          Copy-Item out/notices "$dir/licenses" -Recurse
+          Copy-Item docs/inherited/blackbox-publisher-a931f3e/docs/THIRD-PARTY-LICENSES.md "$dir/licenses/INHERITED-THIRD-PARTY-LICENSES.md"
+          @("Cindrix Imprint portable build", "DEVELOPMENT BUILD: PDF engine not included; PDF preview and export unavailable.", "Commit: $env:GITHUB_SHA", "Built: $((Get-Date).ToUniversalTime().ToString('o'))", "Package option: $env:PACKAGE") | Set-Content "$dir/BUILD-INFO.txt"
           Compress-Archive -Path "$dir/*" -DestinationPath out/CindrixImprint-portable-windows-x64.zip -Force
+      - name: Launch check (extract the ZIP elsewhere and start it)
+        if: env.PACKAGE != 'installer'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $target = Join-Path $env:RUNNER_TEMP 'portable-launch'
+          Expand-Archive out/CindrixImprint-portable-windows-x64.zip $target -Force
+          Get-ChildItem $target -Recurse -File | ForEach-Object { Write-Host $_.FullName.Substring($target.Length) }
+          $p = Start-Process -FilePath (Join-Path $target 'cindrix-imprint.exe') -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { throw "Application exited early with code $($p.ExitCode)" }
+          Write-Host "Application was still running after 15 s (window title: $($p.MainWindowTitle))"
+          Stop-Process -Id $p.Id -Force
       - name: Collect installers
         if: env.PACKAGE != 'portable'
         shell: pwsh
@@ -57,14 +92,14 @@ jobs:
       - name: Build report
         shell: pwsh
         run: |
-          $lines = @("# Windows build report", "", "Package requested: $env:PACKAGE", "")
-          Get-ChildItem out -Recurse -File | ForEach-Object {
+          $lines = @("# Windows build report", "", "**DEVELOPMENT BUILD.** PDF rendering is unavailable (engine not bundled). This is not a fully functional publishing release.", "", "Package requested: $env:PACKAGE", "Commit: $env:GITHUB_SHA", "")
+          Get-ChildItem out -Recurse -File | Where-Object { $_.FullName -notmatch 'CindrixImprint-portable\\' -and $_.FullName -notmatch '\\notices\\' } | ForEach-Object {
             $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
-            $lines += "- $($_.FullName.Substring((Get-Location).Path.Length+1)) ($([math]::Round($_.Length/1MB,2)) MB) SHA-256 $h"
+            $lines += "- $($_.Name) ($([math]::Round($_.Length/1MB,2)) MB) SHA-256 $h"
           }
           $lines += ""
-          $lines += "Not verified by this workflow: launch on a clean machine, offline operation, WebView2 presence."
-          $lines += "Limitation: PDF rendering is unavailable in this build (the PDF engine is not bundled)."
+          $lines += "Verified by this run: type-check, tests, migration register, cargo tests, build. Portable launch check: process still running after 15 s (not a functional test)."
+          $lines += "Not verified: use of the application, offline operation on a clean machine, WebView2 absence behaviour."
           $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8
       - uses: actions/upload-artifact@v4
         with:
