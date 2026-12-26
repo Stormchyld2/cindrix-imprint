@@ -66,13 +66,15 @@ Remove-Item Env:IMPRINT_CDP_PORT, Env:IMPRINT_VALIDATION_ROOT, Env:IMPRINT_VALID
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility'
 $p = Start-Process -FilePath $Exe -PassThru
 try {
-  $win = Wait-Element { $p.Refresh(); if ($p.MainWindowHandle -ne 0) { $AE::FromHandle($p.MainWindowHandle) } } 60 'main window'
+  # The process also owns a hidden event-target window; pick the real application window by class, not by MainWindowHandle.
+  $win = Wait-Element { $c = New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, $p.Id); foreach ($w in $AE::RootElement.FindAll($TS::Children, $c)) { if ($w.Current.ClassName -eq 'Tauri Window') { return $w } } } 60 'main window'
+  $hMain = [IntPtr]$win.Current.NativeWindowHandle
   Log ('main window: ' + $win.Current.Name + ' class=' + $win.Current.ClassName)
   Check ($null -ne $win) 'production app shows its main window'
   if (-not $win) { throw 'no window' }
   Start-Sleep -Seconds 8
-  Log ('child windows: ' + (([Hwnds]::Children($p.MainWindowHandle) | ForEach-Object { $_.Value }) -join ', '))
-  $web = Wait-Element { $r = Get-WebRoot $win $p.MainWindowHandle; if ($r -and $r.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition).Count -gt 0) { $r } } 60 'web content'
+  Log ('child windows: ' + (([Hwnds]::Children($hMain) | ForEach-Object { $_.Value }) -join ', '))
+  $web = Wait-Element { $r = Get-WebRoot $win $hMain; if ($r -and $r.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition).Count -gt 0) { $r } } 60 'web content'
   if ($web) { Log 'web content accessibility tree found'; $win = $web } else { Log 'web content accessibility tree NOT found' }
   $bookBtn = Wait-Element { Find-ByName $win '*Native Art*' $null } 90 'book'
   if (-not $bookBtn) { Dump $win 'library not found'; throw 'seeded book not listed' }
