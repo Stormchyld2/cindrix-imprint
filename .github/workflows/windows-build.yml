@@ -195,6 +195,7 @@ jobs:
             $res = node scripts/docx-compat-check.cjs $pdf $n
             if ($LASTEXITCODE -eq 0) { "PASS LibreOffice opened $f and every word is present once, in order: $res ($([int]((Get-Date) - $t).TotalSeconds) s)" | Add-Content $report } else { "FAIL $f : $res" | Add-Content $report; $fail++ }
           }
+          Get-Content $report | ForEach-Object { Write-Host $_ }
           Copy-Item $report (Join-Path $env:RUNNER_TEMP 'native-check.word-compat.txt') -ErrorAction SilentlyContinue
           if ($fail) { throw "Word compatibility check failed: $fail" }
       - name: Compile production portable executable
@@ -227,6 +228,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { $code = 1; 'FAIL production PDF content check' | Add-Content $report } else { 'PASS production PDF holds the manuscript words and embedded fonts' | Add-Content $report }
             Copy-Item $pdf (Join-Path $env:RUNNER_TEMP 'native-check.production-export.pdf') -ErrorAction SilentlyContinue
           }
+          Get-Content $report | ForEach-Object { Write-Host $_ }
           if ($code -ne 0) { throw "Production export check failed: $code" }
       - name: Build installers after validation
         if: env.PACKAGE == 'installer' || env.PACKAGE == 'both'

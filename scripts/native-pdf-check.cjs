@@ -141,7 +141,11 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
 
   await section('Word (.docx) export from the real app', async () => {
     const { unzipSync, strFromU8 } = require('fflate');
-    const exportWordNow = async (timeout = 900000) => { const t0 = Date.now(); await page.getByRole('button', { name: /Publishing/ }).first().click(); await wait(500); await page.getByRole('button', { name: 'Export selected to Word' }).click(); await until(() => /Exported \d+ documents? to Word|Word export failed|cancelled/.test(document.querySelector('.app-status .msg')?.textContent || ''), null, timeout); return { text: await msg(), ms: Date.now() - t0 }; };
+    const exportWordNow = async (timeout = 900000) => {
+      const t0 = Date.now(), prev = await msg();
+      await page.getByRole('button', { name: /Publishing/ }).first().click(); await wait(500); await page.getByRole('button', { name: 'Export selected to Word' }).click();
+      for (;;) { const t = await msg(); if (t !== prev && /Exported \d+ documents? to Word|Word export failed|cancelled/.test(t)) return { text: t, ms: Date.now() - t0 }; if (Date.now() - t0 > timeout) return { text: 'TIMEOUT: ' + t, ms: Date.now() - t0 }; await wait(300); }
+    };
     const inspect = (file, words) => {
       const files = unzipSync(new Uint8Array(fs.readFileSync(file))); const doc = strFromU8(files['word/document.xml']);
       const text = [...doc.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>/g)].map((x) => x[1]).join(' '); const found = text.match(/W\d{6}/g) || [];
