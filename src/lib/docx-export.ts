@@ -15,7 +15,7 @@ export interface DocxImage { bytes: Uint8Array; mime: string }
 export interface DocxInput {
   title: string; author?: string; sections: DocxSectionInput[]; layout: Layout;
   /** Printer-profile geometry in inches, applied instead of the generic layout when present. */
-  geometry?: { trimW: number; trimH: number; inside: number; outside: number; top: number; bottom: number; mirror: boolean; profileName: string };
+  geometry?: { trimW: number; trimH: number; inside: number; outside: number; top: number; bottom: number; mirror: boolean; profileName: string; /** Bleed the profile asks for, in inches; Word cannot carry it. */ bleed?: number };
   images: Record<string, DocxImage>;
   includeToc?: boolean;
 }
@@ -239,6 +239,7 @@ export async function buildDocx(input: DocxInput): Promise<DocxResult> {
   });
   warn(c, 'Page numbers and line breaks in Word will differ from the Imprint preview: Word and Paged.js paginate independently.');
   warn(c, 'Fonts, colours and CSS decoration from the stylesheet are not mapped; Word styles (Normal, Heading 1–4, Caption, Quote, Callout, Code) start from Imprint defaults and can be edited in Word.');
+  if (g.profileName && g.bleed) warn(c, `Printer profile "${g.profileName}" uses ${g.bleed} in bleed. Word cannot carry bleed: this file has none. For a print-ready interior with bleed, export the print PDF from Imprint (KDP accepts bleed only in a fixed-format PDF).`);
   if (g.profileName) warn(c, `Printer profile "${g.profileName}": trim size, margins and mirrored margins are applied in the Word file. Bleed, PDF/X, colour profiles and ink limits cannot be represented in Word; produce the print PDF from Imprint.`);
   if (input.includeToc) warn(c, 'The table of contents is a Word field: Word asks to update fields when the file is opened, and page numbers appear after the update.');
   warn(c, 'The running header uses a STYLEREF field showing the current chapter heading; some word processors other than Word show it empty until fields are updated.');

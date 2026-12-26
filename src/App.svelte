@@ -784,6 +784,12 @@
   // by Paged.js in a hidden window and written by the system WebView2; see src-tauri/src/pdf_export.rs.
   let exporting = $state<{ stage: string; text: string; kind?: 'pdf' | 'word' } | null>(null);
   let wordPick = $state<Record<number, boolean>>({}), wordToc = $state(false), wordCancelled = false;
+  /** The selected printer profile's trim size and margins, so the Word file is set up for the same book. Null for digital use. */
+  function wordGeometry() {
+    if (print.profileId === 'digital') return undefined;
+    const size = layout.pageSize ? PAGE_SIZES[layout.pageSize] : PAGE_SIZES.letter, m = layout.margin ?? 0.75;
+    return { trimW: print.trimW ?? size.w, trimH: print.trimH ?? size.h, inside: print.inside ?? m, outside: print.outside ?? m, top: m, bottom: layout.margin !== null ? m : 0.85, mirror: true, profileName: printProfile.name, bleed: printProfile.bleed ?? undefined };
+  }
   async function exportPdf(only: number | null = null, printMode = false) {
     if (exporting) return;
     const std = printMode ? printProfile.standard : 'none';
@@ -848,6 +854,25 @@
     const profile = printProfile;
     printFindings = untrack(() => evaluate(profile, printSituation()));
   });
+  // ---- print guides: drawn only inside the preview pages, never part of the document or any export ----
+  let showGuides = $state(false);
+  function guidesCss(): string {
+    const m = layout.margin ?? 0.75, inside = print.inside ?? m, safe = printProfile.safeMargin;
+    return `.pagedjs_page{outline:1px solid rgba(20,20,20,.75);outline-offset:-1px}
+.pagedjs_page_content{outline:1px dashed rgba(70,130,180,.95);outline-offset:0}
+.pagedjs_page::before{content:"";position:absolute;top:0;bottom:0;width:${inside}in;background:rgba(70,130,180,.14);pointer-events:none;z-index:2147483000}
+.pagedjs_right_page::before{left:0}.pagedjs_left_page::before{right:0}
+${safe !== null ? `.pagedjs_page::after{content:"";position:absolute;inset:${safe}in;border:1px dashed rgba(200,60,60,.85);pointer-events:none;z-index:2147483000}` : ''}`;
+  }
+  function applyGuides() {
+    for (const f of previewHost?.querySelectorAll('iframe') ?? []) {
+      const d = (f as HTMLIFrameElement).contentDocument; if (!d) continue;
+      d.getElementById('imprint-guides')?.remove();
+      if (!showGuides) continue;
+      const st = d.createElement('style'); st.id = 'imprint-guides'; st.textContent = guidesCss(); d.head.appendChild(st);
+    }
+  }
+  $effect(() => { void [showGuides, print, layout, pageInfo, bookNote, printProfile, view]; untrack(() => { applyGuides(); setTimeout(applyGuides, 400); }); });
   /** What a different profile would change in this publication, so the author can confirm before anything is applied. */
   function profileChanges(next: PrinterProfile): string[] {
     const out: string[] = [];
@@ -877,7 +902,7 @@
       if (wordCancelled) { say('Word export cancelled; no file was written or changed.', 'info'); return; }
       if (exporting) exporting = { kind: 'word', stage: 'build', text: 'Building the Word document…' };
       await new Promise(r => setTimeout(r, 30));
-      const result = await buildDocx({ title: book.title, sections: indexes.map(i => ({ title: docName(i), type: book.sections[i].type, markdown: drafts[i] ?? '', columns: sectionLayouts[i].columns, start: sectionLayouts[i].start })), layout, images, includeToc: wordToc });
+      const result = await buildDocx({ title: book.title, sections: indexes.map(i => ({ title: docName(i), type: book.sections[i].type, markdown: drafts[i] ?? '', columns: sectionLayouts[i].columns, start: sectionLayouts[i].start })), layout, images, includeToc: wordToc, geometry: wordGeometry() });
       if (wordCancelled) { say('Word export cancelled; no file was written or changed.', 'info'); return; }
       if (exporting) exporting = { kind: 'word', stage: 'finish', text: 'Saving the file…' };
       const out = await invoke<{ path: string; bytes: number }>('docx_write', result.bytes, { headers: { 'x-dest': encodeURIComponent(chosen.path), 'x-overwrite': chosen.existed ? '1' : '0' } });
@@ -1025,6 +1050,7 @@
           <label>Inside margin (in)<input type="number" step="0.025" min="0" max="3" value={print.inside ?? ''} onchange={(e)=>void setPrint({inside:numOrNull(e.currentTarget.value)})}/></label><label>Outside margin (in)<input type="number" step="0.025" min="0" max="3" value={print.outside ?? ''} onchange={(e)=>void setPrint({outside:numOrNull(e.currentTarget.value)})}/></label>
           <label>Bleed (in, blank = profile)<input type="number" step="0.005" min="0" max="1" value={print.bleed ?? ''} onchange={(e)=>void setPrint({bleed:numOrNull(e.currentTarget.value)})}/></label><label>Minimum artwork ppi (blank = profile)<input type="number" step="1" min="36" max="1200" value={print.minPpi ?? ''} onchange={(e)=>void setPrint({minPpi:numOrNull(e.currentTarget.value)})}/></label></div></details>
         <div class="print-summary" role="status" aria-live="polite"><strong>Print readiness:</strong> {printReady.errors} blocking, {printReady.warnings} warning{printReady.warnings===1?'':'s'}, {printReady.pending} awaiting the final PDF check, {printReady.unverifiable} not verifiable yet, {printReady.ok} passed.</div>
+        <label><input type="checkbox" aria-label="Show print guides in the preview" bind:checked={showGuides}/> Show print guides in the preview (trim edge, margins, binding gutter{printProfile.safeMargin!==null?', safe area':''}). The preview is drawn at trim size, so bleed is not shown there; guides are never exported.</label>
         <ul class="findings" aria-label="Print readiness checks">{#each printFindings as f (f.id + (f.where ?? '') + f.message)}<li class={'finding ' + f.level}><span class="badge">{({ok:'Passed',warn:'Warning',error:'Blocking',pending:'Awaiting PDF',unverifiable:'Cannot verify'} as const)[f.level]}</span> {f.message}{#if f.fix} <em>{f.fix}</em>{/if}</li>{/each}</ul>
         {#if printProfile.notes.length || printProfile.sources.length}<details><summary>About this profile</summary><ul>{#each printProfile.notes as n}<li>{n}</li>{/each}</ul>{#each printProfile.sources as src}<p class="muted">Source: {src.url} (checked {src.verified}{src.note ? ', ' + src.note : ''})</p>{/each}</details>{/if}
         {#if printProfile.standard==='x4'}<div class="grid2"><label>Output profile (ICC, from your printer)<input readonly aria-label="Output profile path" value={print.iccPath ?? ''} placeholder="No profile chosen"/></label><div class="toolbar"><button onclick={async()=>{ const p=await invoke<string|null>('icc_choose',{startDir:root||null}); if(p) void setPrint({iccPath:p}); }}>Choose output profile…</button>{#if print.iccPath}<button onclick={()=>void setPrint({iccPath:null})}>Clear</button>{/if}</div></div>{/if}

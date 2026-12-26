@@ -70,3 +70,10 @@ Consequence for PDF/X under a permissive-only rule: PDF/X-4 (live transparency a
 - `lcms2` 6.3.0 (MIT, wraps Little CMS, MIT) is a **test-only** dependency for now (builds an sRGB profile for tests). It becomes a runtime dependency with the colour stage; its C sources need an MSVC build on Windows, which can only be confirmed on the Windows runner.
 - Provenance: no Scribus, Ghostscript, MuPDF or Poppler source was read. Scribus and Ghostscript public documentation were used as functional references only (see docs/research/PDF-X-TECHNICAL-SPECIFICATION.md).
 - Status: **Implemented, self-tested (3 unit tests). Not wired into the export, not a compliance claim:** content colours stay DeviceRGB until the colour stage exists.
+
+## Owner decisions, 2026-12-26 15:56 UTC (PDF/X development and clean-room research)
+
+1. **Approved:** use of the five unmodified MPL-2.0 Tauri dependencies (`cssparser`, `cssparser-macros`, `dtoa-short`, `selectors`, `option-ext`), subject to satisfying all applicable licensing obligations (keep them unmodified, ship their licence text and notices with the portable build, offer their source on request). Obligations to check before a commercial release are tracked in the owner checklist.
+2. **Approved:** PDF/X-4 is the first implementation target, starting with the bounded feasibility prototype (structure stage and colour stage are built; see `docs/research/PDF-X-TECHNICAL-SPECIFICATION.md`).
+3. **Approved:** PDF/X-1a:2001 remains a required product feature. Substantial transparency-flattening development does not start until the independent research has been reviewed.
+4. **Clean-room separation:** Atlas researches the Scribus and Ghostscript source archives separately. This implementation thread does not access either archive or their implementation code; it uses published documentation, public standards, permissive library documentation and independent functional specifications only. No Ghostscript, commercial SDK or copyleft dependency is purchased or integrated without further owner approval. Estimates are reassessed when the research identifies reusable, commercially compatible components.

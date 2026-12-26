@@ -52,6 +52,10 @@ describe('DOCX export', () => {
     expect(r.warnings.join('\n')).toMatch(/Bleed, PDF\/X, colour profiles and ink limits cannot be represented in Word/);
     expect(r.warnings.join('\n')).toMatch(/paginate independently/);
   });
+  test('a profile with bleed says plainly that the Word file has none', async () => {
+    const { r } = await read({ geometry: { trimW: 6, trimH: 9, inside: 0.5, outside: 0.5, top: 0.5, bottom: 0.5, mirror: true, profileName: 'Amazon KDP paperback', bleed: 0.125 } });
+    expect(r.warnings.join('\n')).toMatch(/uses 0\.125 in bleed\. Word cannot carry bleed/);
+  });
   test('merged table cells become native column and row spans', async () => {
     const md = '| A | B ||\n|---|---|---|\n| 1 | 2 | 3 |\n| x ^ | y | z |\n';
     const { doc } = await read({ sections: [{ title: 'T', type: 'chapter', markdown: md }] });

@@ -52,6 +52,14 @@ let fails = 0; const ok = (c, m, x = '') => { console.log((c ? 'PASS ' : 'FAIL '
     ok(!!run && /size: 6\.2500in 9\.2500in/.test(run.css), 'the pages are laid out at trim size plus bleed');
     ok(/not PDF\/X/.test(await page.locator('.app-status .msg').innerText()), 'the status says the print PDF is not PDF/X');
   } else ok(false, 'general print export button is enabled', await page.locator('.print-summary').innerText());
+  // Print guides: drawn inside the preview only, never in the export request.
+  await page.getByLabel('Show print guides in the preview').check(); await page.getByRole('button', { name: /Workspace/ }).first().click(); await page.waitForTimeout(1200);
+  const guides = await page.evaluate(() => [...document.querySelectorAll('iframe')].map((f) => !!f.contentDocument?.getElementById('imprint-guides')));
+  ok(guides.some(Boolean), 'print guides appear in the preview pages');
+  await page.getByRole('button', { name: /Publishing/ }).first().click();
+  if (await pb.isEnabled()) { await page.evaluate(() => { window.__run = null; }); await pb.click(); await page.waitForFunction(() => window.__run, null, { timeout: 30000 }).catch(() => {}); const css2 = await page.evaluate(() => window.__run && window.__run.css); ok(!!css2 && !/imprint-guides|rgba\(70,130,180/.test(css2), 'guides are not part of the exported page CSS'); }
+  await page.getByRole('button', { name: /Publishing/ }).first().click(); await page.getByLabel('Show print guides in the preview').uncheck(); await page.getByRole('button', { name: /Workspace/ }).first().click(); await page.waitForTimeout(1200);
+  ok(!(await page.evaluate(() => [...document.querySelectorAll('iframe')].some((f) => !!f.contentDocument?.getElementById('imprint-guides')))), 'guides disappear when switched off');
   ok(!errs.length, 'no page errors', errs.join('|'));
   await b.close(); console.log(fails ? 'SOME FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);
 })();
