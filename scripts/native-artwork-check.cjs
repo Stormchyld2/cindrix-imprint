@@ -329,7 +329,10 @@ const png = (w, h, rgb = [70, 130, 180]) => {
       await goDashboard();
       check('the library is remembered after a real restart', await page.locator('.book-grid button', { hasText: 'Native Art' }).count() === 1);
       await openBook(); await openIntro();
-      { const fl = new Set(readCh1().split(/\r?\n/).map((l) => l.trim())); const el = (await page.locator(EDITOR).innerText()).split(/\r?\n/).map((l) => l.trim()).filter(Boolean); check('every non-empty line the editor shows after restart is a line of the file on disk', el.length > 5 && el.every((l) => fl.has(l)), el.filter((l) => !fl.has(l)).slice(0, 3).join(' | ')); }
+      { const file = readCh1().split(/\r?\n/).map((l) => l.trim()).filter(Boolean), fl = new Set(file), seen = new Set(), bad = new Set(); const sc = page.locator('.editor-slot:not([hidden]) .cm-scroller').first(); await sc.evaluate((e) => { e.scrollTop = 0; }); await wait(300);
+        for (let k = 0; k < 400; k++) { const lines = (await page.locator(EDITOR).innerText()).split(/\r?\n/).map((l) => l.trim()).filter(Boolean); for (const l of lines) { if (fl.has(l)) seen.add(l); else if (!/^\d+$/.test(l)) bad.add(l); } const st = await sc.evaluate((e) => { const b = e.scrollTop; e.scrollTop = b + e.clientHeight * 0.8; return e.scrollTop === b; }); if (st) break; await wait(120); }
+        const missing = file.filter((l) => !seen.has(l));
+        check('scrolling through the whole editor after restart shows exactly the saved file: every saved line appears and nothing else', file.length > 5 && missing.length === 0 && bad.size === 0, `file ${file.length} lines, unseen ${missing.slice(0, 3).join(' | ')}, extra ${[...bad].slice(0, 3).join(' | ')}`); }
       await settle(); const f = await visibleFrame();
       check('pictures still load from the Windows disk after restart', await f.evaluate(() => [...document.querySelectorAll('img[data-path]')].length > 0 && [...document.querySelectorAll('img[data-path]')].every((i) => i.complete && i.naturalWidth > 0)));
       await page.getByRole('button', { name: /^Artwork$/ }).click(); await page.waitForSelector('.artlib'); await wait(800);
