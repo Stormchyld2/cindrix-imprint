@@ -10,8 +10,13 @@ function Log($m) { $m | Tee-Object -FilePath $Report -Append }
 function Check($ok, $msg, $extra = '') { if ($ok) { Log "PASS $msg $extra" } else { $script:failures++; Log "FAIL $msg $extra" } }
 function Dump($root, $label) {
   Log "--- UIA dump ($label) ---"
-  try { $all = $root.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition); $i = 0
-    foreach ($e in $all) { if ($i++ -ge 150) { break }; $c = $e.Current; if ($c.Name -or $c.AutomationId) { Log ("  {0} | {1} | id={2} | class={3}" -f $c.ControlType.ProgrammaticName, $c.Name, $c.AutomationId, $c.ClassName) } } } catch { Log "dump failed: $_" }
+  try {
+    $all = $root.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition); Log ("descendants: " + $all.Count); $i = 0
+    foreach ($e in $all) { if ($i++ -ge 120) { break }; $c = $e.Current; Log ("  {0} | name='{1}' | id={2} | class={3} | fw={4}" -f $c.ControlType.ProgrammaticName, $c.Name, $c.AutomationId, $c.ClassName, $c.FrameworkId) }
+    $kids = $AE::RootElement.FindAll($TS::Children, (New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, $script:p.Id))); Log ("top-level windows of the process: " + $kids.Count)
+    foreach ($k in $kids) { Log ("  top: name='{0}' class={1}" -f $k.Current.Name, $k.Current.ClassName) }
+    Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedgewebview2' } | Select-Object -First 3 | ForEach-Object { Log ("  webview2 process args: " + ($_.CommandLine -replace '\s+', ' ').Substring(0, [Math]::Min(400, $_.CommandLine.Length))) }
+  } catch { Log "dump failed: $_" }
 }
 function Wait-Element([scriptblock]$find, [int]$seconds, [string]$what) {
   $end = (Get-Date).AddSeconds($seconds)
