@@ -300,7 +300,7 @@ jobs:
           $lines += "Not verified: use of the application, offline operation on a clean machine, WebView2 absence behaviour."
           $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8
       - uses: actions/upload-artifact@v4
-        if: ${{ success() && env.PACKAGE != 'validation' }}
+        if: ${{ success() && env.PACKAGE != 'validation' && env.PACKAGE != 'productioncheck' }}
         with:
           name: cindrix-imprint-windows-${{ env.PACKAGE }}
           path: |
