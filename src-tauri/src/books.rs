@@ -118,7 +118,7 @@ struct Template { directories: Vec<String>, sections: Vec<Starter> }
 #[derive(Deserialize)]
 struct Starter { path: String, r#type: String, content: String }
 
-fn create_package(parent: &Path, title: &str, author: &str, template: &str, page_size: &str) -> Result<Loaded, String> {
+pub(crate) fn create_package(parent: &Path, title: &str, author: &str, template: &str, page_size: &str) -> Result<Loaded, String> {
     let title = title.trim();
     if title.is_empty() || title.len() > 160 || title.chars().any(char::is_control) || author.chars().any(char::is_control) { return Err("Invalid title or author".into()); }
     let id = title.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect::<String>();

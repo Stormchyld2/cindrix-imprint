@@ -32,6 +32,18 @@ pub fn run() {
                 tauri::WebviewWindowBuilder::from_config(app, config)?
                     .additional_browser_args(&args).data_directory(profile).build()?;
             }
+            // Validation builds only: seed a real publication library and shared artwork folder on the runner's file system,
+            // so the native check can drive the Artwork Library against real files. Not compiled into production builds.
+            #[cfg(all(windows, feature = "cdp-validation"))]
+            if let Ok(root) = std::env::var("IMPRINT_VALIDATION_ROOT") {
+                let root = std::path::PathBuf::from(root);
+                let (library, shared) = (root.join("library"), root.join("shared"));
+                std::fs::create_dir_all(&library)?; std::fs::create_dir_all(&shared)?;
+                let dir = books::config_dir(app.handle())?;
+                if !library.join("native-art").exists() { books::create_package(&library, "Native Art", "Validation", "starter", "letter")?; }
+                books::remember_library(&dir, &library)?;
+                workspace::save_settings_inner(&dir, &serde_json::json!({ "sharedArtworkDir": shared.to_string_lossy() }))?;
+            }
             // `maximized: true` in tauri.conf.json is not reliably honoured on Windows, so maximize explicitly.
             if let Some(window) = app.get_webview_window("main") { let _ = window.maximize(); }
             Ok(())

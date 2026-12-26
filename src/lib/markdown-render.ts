@@ -33,8 +33,10 @@ function maskInline(text: string, fn: (t: string) => string): string {
 }
 
 export function renderDocument(markdown: string, resolve: (path: string) => string = (p) => p): string {
-  // A line holding only \pagebreak is a manual page break (kept in the source, ignored by other Markdown tools).
-  const source = outsideCode(markdown.replace(/\r\n/g, '\n'), (text) => renderImages(text, resolve).replace(/^\\(?:pagebreak|page)[ \t]*$/gm, '<div class="page-break"></div>').replace(/^\\column(?:break)?[ \t]*$/gm, '<div class="column-break" style="break-after: column"></div>'));
+  // A line holding only \pagebreak (or \column) is a manual break, kept in the source and ignored by other Markdown tools. The line
+  // becomes an HTML comment block: a type-2 HTML block ends on its own line and interrupts a paragraph or list item, so no blank
+  // line is needed before or after the break. The comment is turned into the break element below.
+  const source = outsideCode(markdown.replace(/\r\n/g, '\n'), (text) => renderImages(text, resolve).replace(/^\\(?:pagebreak|page)[ \t]*$/gm, '<!--imprint-break:page-->').replace(/^\\column(?:break)?[ \t]*$/gm, '<!--imprint-break:column-->'));
   const tokens = marked.lexer(source);
   let line = 1, html = '', pending = '';
   // Paged.js can fail to finish laying out a float that sits between blocks at a page boundary, so a floated image is
@@ -45,6 +47,7 @@ export function renderDocument(markdown: string, resolve: (path: string) => stri
     if (token.type !== 'space') {
       const one = Object.assign([token], { links: tokens.links });
       let part = marked.parser(one as never);
+      if (token.type === 'html') part = part.replace(/^<!--imprint-break:page-->/, '<div class="page-break"></div>').replace(/^<!--imprint-break:column-->/, '<div class="column-break" style="break-after: column"></div>');
       if (token.type === 'html' && floated.test(part)) { pending += part.trim().replace(/^<img/, `<img data-src="${line}"`); line += raw.split('\n').length - 1; continue; }
       part = part.replace(/^<([a-zA-Z0-9]+)/, `<$1 data-src="${line}"`);
       if (pending && /^<p[ >]/.test(part)) { part = part.replace(/^(<p[^>]*>)/, `$1${pending}`); pending = ''; }
