@@ -57,6 +57,8 @@ $cfg = Join-Path $env:APPDATA 'com.cindrixgames.imprint'
 $lib = Join-Path $Work 'library'
 New-Item -ItemType Directory -Force $Work | Out-Null
 Copy-Item $LibrarySource $lib -Recurse -Force
+# Earlier validation launches in the same CI job leave a workspace (open book, view) in this folder; start from a clean state.
+Remove-Item -Recurse -Force $cfg -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $cfg | Out-Null
 $settings = @{ libraryRoot = $lib } | ConvertTo-Json
 [IO.File]::WriteAllText((Join-Path $cfg 'settings.json'), $settings, (New-Object Text.UTF8Encoding($false)))
