@@ -116,6 +116,15 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
       let monotone = true, prev = -1; for (let i = 1; i <= doc.numPages; i++) { const tc = await (await doc.getPage(i)).getTextContent(); const ws = (tc.items.map((t) => t.str).join(' ').match(/W\d{6}/g) || []).map((x) => Number(x.slice(1))); if (ws.length) { if (Math.min(...ws) < prev) monotone = false; prev = Math.max(...ws); } }
       check('large PDF holds every word exactly once', all.length === N * PARAS * 60 && new Set(all).size === all.length, `${all.length}/${N * PARAS * 60}`);
       check('large PDF pages are in reading order', monotone);
+      if (!monotone) {
+        // diagnose: is the disorder already in the live preview's layout, or only in the printed PDF?
+        let prev2 = -1; const badPdf = [];
+        for (let i = 1; i <= doc.numPages; i++) { const tc = await (await doc.getPage(i)).getTextContent(); const ws = (tc.items.map((t) => t.str).join(' ').match(/W\d{6}/g) || []).map((x) => Number(x.slice(1))); if (!ws.length) continue; if (Math.min(...ws) < prev2) badPdf.push([i, Math.min(...ws), Math.max(...ws), prev2]); prev2 = Math.max(...ws); }
+        log('large PDF pages out of order [page, min, max, previous max]: ' + JSON.stringify(badPdf.slice(0, 8)) + ` (${badPdf.length} total)`);
+        const dom = await (await visibleFrame()).evaluate(() => { const pg = [...document.querySelectorAll('.pagedjs_page')]; let prev = -1; const bad = []; pg.forEach((p, i) => { const ws = (p.innerText.match(/W\d{6}/g) || []).map((x) => +x.slice(1)); if (!ws.length) return; if (Math.min(...ws) < prev) bad.push([i + 1, Math.min(...ws), Math.max(...ws), prev]); prev = Math.max(...ws); }); return { pages: pg.length, bad: bad.slice(0, 8), n: bad.length }; });
+        log('live preview DOM pages out of order: ' + JSON.stringify(dom));
+        if (badPdf.length) { const pn = badPdf[0][0]; const tc = await (await doc.getPage(pn)).getTextContent(); log(`PDF page ${pn} first/last words by position: ` + JSON.stringify(tc.items.filter((t) => /W\d{6}/.test(t.str)).map((t) => [t.str.slice(0, 7), Math.round(t.transform[4]), Math.round(t.transform[5])]).filter((_, k, a) => k < 6 || k > a.length - 4))); }
+      }
       log(`large: ${doc.numPages} pages, ${(fs.statSync(full).size / 1048576).toFixed(2)} MB, export wall time ${r.ms} ms`);
     }
   });
