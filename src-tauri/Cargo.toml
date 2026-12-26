@@ -21,6 +21,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rfd = "0.15"
 tempfile = "3"
+lopdf = { version = "0.48.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # Same versions Tauri/Wry already use; needed to call WebView2's print-to-PDF on the hidden export window.
@@ -34,3 +35,6 @@ cdp-validation = []
 codegen-units = 1
 lto = true
 strip = true
+
+[dev-dependencies]
+lcms2 = "6.3.0"
