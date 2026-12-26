@@ -14,7 +14,7 @@ let fails = 0; const ok = (c, m, x = '') => { console.log((c ? 'PASS ' : 'FAIL '
         case 'read_artwork': return args.path === 'artwork/fig.png' ? art : (() => { throw 'missing'; })();
         case 'update_manifest': window.__patches.push(args.patch); book = { ...book, ...(args.patch.print ? { print: args.patch.print } : {}) }; return { book, manifest: JSON.stringify(book) };
         case 'pdf_export_choose': return { path: 'C:/out/book.pdf', existed: false };
-        case 'pdf_export_run': window.__run = args.request; return { cancelled: false, path: 'C:/out/book.pdf', pages: 3, bytes: 5000, widthIn: 6.25, heightIn: 9.25, layoutMs: 1, writeMs: 1, print: { standard: args.request.print && args.request.print.standard, boxes: true, outputIntent: false, operatorsConverted: 0, imagesConverted: 0, imagesNotConverted: 0, shadingsConverted: 0, shadingsNotConverted: 0, rgbRemaining: 0, notes: [] } };
+        case 'pdf_export_run': window.__run = args.request; return { cancelled: false, path: 'C:/out/book.pdf', pages: 3, bytes: 5000, widthIn: 6.25, heightIn: 9.25, layoutMs: 1, writeMs: 1, print: { boxes: true } };
         default: return null; } } };
   }, { m, CSS, art });
   await page.goto('http://127.0.0.1:4173/'); await page.getByRole('button', { name: /Open book/ }).first().click();
@@ -48,10 +48,17 @@ let fails = 0; const ok = (c, m, x = '') => { console.log((c ? 'PASS ' : 'FAIL '
   if (await pb.isEnabled()) {
     await pb.click(); await page.waitForFunction(() => window.__run, null, { timeout: 30000 }).catch(() => {});
     const run = await page.evaluate(() => window.__run);
-    ok(!!run && run.print && run.print.standard === 'print' && run.print.renderedBleedIn === 0.125 && run.print.insideIn === 0 && run.print.outsideIn === 0.125, 'print export asks for the print standard with the bleed on the three outer edges only', JSON.stringify(run && run.print));
+    ok(!!run && run.print && run.print.renderedBleedIn === 0.125 && run.print.insideIn === 0 && run.print.outsideIn === 0.125, 'print export asks for page boxes with the bleed on the three outer edges only', JSON.stringify(run && run.print));
     ok(!!run && /size: 6\.2500in 9\.2500in/.test(run.css), 'the pages are laid out at trim size plus bleed');
     ok(/not PDF\/X/.test(await page.locator('.app-status .msg').innerText()), 'the status says the print PDF is not PDF/X');
   } else ok(false, 'general print export button is enabled', await page.locator('.print-summary').innerText());
+  // A PDF/X profile still exports a print PDF with boxes, and says plainly that PDF/X conversion is external.
+  await page.getByRole('button', { name: /Publishing/ }).first().click(); await sel.selectOption('commercial-x4'); await page.waitForTimeout(200);
+  await page.getByRole('button', { name: /Apply profile/ }).click().catch(() => {}); await page.waitForTimeout(400);
+  ok(/External conversion or verification needed/.test(await page.locator('.banner[role=note]').innerText().catch(() => '')), 'a PDF/X profile shows that conversion and verification are external');
+  ok(await page.locator('.finding.unverifiable', { hasText: /PDF\/X-4 is required/ }).count() > 0, 'PDF/X-4 is listed as cannot-verify, never as passed');
+  await page.evaluate(() => { window.__run = null; }); await page.getByRole('button', { name: /Export print PDF/ }).click(); await page.waitForFunction(() => window.__run, null, { timeout: 30000 }).catch(() => {});
+  ok(/NOT PDF\/X-4/.test(await page.locator('.app-status .msg').innerText()), 'the status says the file is NOT PDF/X-4 and needs an external tool');
   // Print guides: drawn inside the preview only, never in the export request.
   await page.getByLabel('Show print guides in the preview').check(); await page.getByRole('button', { name: /Workspace/ }).first().click(); await page.waitForTimeout(1200);
   const guides = await page.evaluate(() => [...document.querySelectorAll('iframe')].map((f) => !!f.contentDocument?.getElementById('imprint-guides')));

@@ -47,7 +47,14 @@ workflow fails the production build if any of those strings is in the production
 - One page size per PDF: a publication whose pages differ in size (named pages) is reported as an error rather than guessed.
 - Fonts that are not installed on the computer are substituted exactly as in the preview; web fonts are not bundled.
 - `Export current section` numbers pages from 1.
-- Commercial print output (bleed, crop marks, PDF/X, CMYK) is out of scope (parking lot).
+- Print PDF: page boxes and bleed are written (see "Print production"). Crop marks are not drawn. CMYK, ICC profiles, ink limits, pure-black text, transparency flattening and PDF/X conversion are NOT done by Imprint (owner decision 2026-12-26): they need external conversion and verification.
 - Layout can differ in small ways between machines with different installed fonts; the PDF always matches the preview on the same machine.
-- Not automated: export from the production portable executable (validation hooks are deliberately absent there), extended-length paths.
-  These are covered by the owner acceptance checklist.
+- Export from the production portable executable is automated in CI through UI Automation and the real Windows Save dialog (see Register); it is still on the owner checklist.
+
+## Print production
+- Publishing center > Print production: choose a printer profile (Amazon KDP paperback/hardcover, DriveThruRPG/Lightning Source, IngramSpark, Lulu, Mixam, generic, custom). Values come from the printers' own pages with source URL and date; nothing is assumed universal.
+- Continuous readiness checks (trim, page count, gutter by page count, margins, safe area, bleed, artwork ppi, missing artwork, fonts installed, blank pages). Mandatory failures block print export; digital export always stays available. Changing profile needs confirmation and lists the consequences.
+- Preview guides (trim edge, margins, binding gutter, safe area) can be switched on in the preview; they are never exported. The preview is drawn at trim size, so bleed is not shown there.
+- "Export print PDF": pages are laid out at trim size plus bleed (per-edge bleed, none on the binding edge) and the PDF gets TrimBox, BleedBox, CropBox and MediaBox. The file is RGB and is **not PDF/X**.
+- Requirements Imprint cannot meet or check (PDF/X-1a/X-4, CMYK, ICC/output intent, ink coverage, pure-black text, flattened transparency) are listed per profile as "cannot verify: needs external conversion or verification". Imprint never reports full printer compliance.
+- Word export uses the profile's trim size and mirrored margins and warns that Word cannot carry bleed.

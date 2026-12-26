@@ -1,5 +1,7 @@
 # Independent technical specification: commercial print PDF (PDF/X-1a:2001 and PDF/X-4)
 
+> **SUPERSEDED (2026-12-26 16:06 UTC, owner's Final Clarification):** Imprint will NOT include a native PDF/X engine, colour conversion, Ghostscript or separate editions. PDF/X conversion and verification are done externally by the owner. The feasibility prototype (page boxes, XMP/output intent, RGB-to-CMYK with Little CMS) was built and tested, then removed from the product; only page boxes and bleed remain. This document is kept as research record only. Do not start development from sections 4 to 7.
+
 Status: research and specification only (owner directive 2026-12-26, "Scribus Technical Reference Research"). No production code was written from it.
 
 ## 1. Provenance and clean-room rule

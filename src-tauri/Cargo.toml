@@ -22,7 +22,6 @@ serde_json = "1"
 rfd = "0.15"
 tempfile = "3"
 lopdf = { version = "0.48.0", default-features = false }
-lcms2 = "6.3.0"
 
 [target.'cfg(windows)'.dependencies]
 # Same versions Tauri/Wry already use; needed to call WebView2's print-to-PDF on the hidden export window.

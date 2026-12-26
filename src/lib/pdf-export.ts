@@ -30,14 +30,13 @@ export function pdfFileName(title: string): string {
 }
 
 export interface ExportOutcome { cancelled: boolean; path: string; pages: number; bytes: number; widthIn: number; heightIn: number; layoutMs: number; writeMs: number; print?: PrintSummary; }
-export interface PrintSummary { standard: string; boxes: boolean; outputIntent: boolean; operatorsConverted: number; imagesConverted: number; imagesNotConverted: number; shadingsConverted: number; shadingsNotConverted: number; rgbRemaining: number; notes: string[]; }
+export interface PrintSummary { boxes: boolean; }
 
-/** What a print export did, in plain words. It never claims PDF/X compliance: that needs an independent validator. */
-export function describePrint(p: PrintSummary | undefined): string {
+/** What a print export did, in plain words. Imprint writes RGB PDFs with page boxes; CMYK, ICC, ink limits and PDF/X are external. */
+export function describePrint(p: PrintSummary | undefined, standard = 'print'): string {
   if (!p) return '';
-  if (p.standard === 'print') return ' Print PDF: page boxes (trim and bleed) written; colours unchanged; this is not PDF/X.';
-  const left = p.rgbRemaining + p.imagesNotConverted + p.shadingsNotConverted;
-  return ` PDF/X-4 structure and CMYK conversion applied (${p.operatorsConverted} colour settings, ${p.imagesConverted} image${p.imagesConverted === 1 ? '' : 's'}, ${p.shadingsConverted} gradient${p.shadingsConverted === 1 ? '' : 's'}); ${left === 0 ? 'no RGB colour left' : `${left} item${left === 1 ? '' : 's'} NOT converted`}. Not independently validated, so compliance is not claimed.`;
+  const x = standard === 'x1a' ? 'PDF/X-1a:2001' : standard === 'x4' ? 'PDF/X-4' : '';
+  return ' Print PDF: trim and bleed boxes written; colours are unchanged (RGB).' + (x ? ` This is NOT ${x}: conversion to ${x} and its verification need an external tool.` : ' It is not PDF/X.') + ' CMYK, ink limits and pure-black text are not converted or verified by Imprint.';
 }
 
 export function describeOutcome(o: ExportOutcome, missing: string[]): string {

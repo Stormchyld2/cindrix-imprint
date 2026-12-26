@@ -121,10 +121,8 @@ export interface PrintSettings {
   outside: number | null;
   minPpi: number | null;
   maxInk: number | null;
-  /** Path of the author's output profile (ICC file) for PDF/X-4 and CMYK output. Never bundled with the app. */
-  iccPath: string | null;
 }
-export const DEFAULT_PRINT: PrintSettings = { profileId: 'digital', trimW: null, trimH: null, bleed: null, inside: null, outside: null, minPpi: null, maxInk: null, iccPath: null };
+export const DEFAULT_PRINT: PrintSettings = { profileId: 'digital', trimW: null, trimH: null, bleed: null, inside: null, outside: null, minPpi: null, maxInk: null };
 
 export function profileById(id: string, custom: PrinterProfile[] = []): PrinterProfile {
   return [...BUILT_IN_PROFILES, ...custom].find((p) => p.id === id) ?? BUILT_IN_PROFILES[0];
@@ -135,7 +133,6 @@ export function parsePrintSettings(raw: unknown): PrintSettings {
   return {
     profileId: typeof r.profileId === 'string' && r.profileId.length < 80 ? r.profileId : DEFAULT_PRINT.profileId,
     trimW: num(r.trimW, 2, 20), trimH: num(r.trimH, 2, 30), bleed: num(r.bleed, 0, 1), inside: num(r.inside, 0, 3), outside: num(r.outside, 0, 3), minPpi: num(r.minPpi, 36, 1200), maxInk: num(r.maxInk, 100, 400),
-    iccPath: typeof r.iccPath === 'string' && r.iccPath.length > 0 && r.iccPath.length <= 1024 ? r.iccPath : null,
   };
 }
 /** The profile with the publication's overrides applied; the preset object is not changed. */
@@ -227,10 +224,15 @@ export function evaluate(profile: PrinterProfile, s: Situation): Finding[] {
   else if (s.fonts.length) add('fonts', 'ok', 'All fonts named in the stylesheet are installed.');
   if (profile.embedFonts) add('embed', 'pending', 'Font embedding is confirmed after the PDF is generated.');
   if (s.blankPages.length) add('blank', 'warn', `Blank page${s.blankPages.length === 1 ? '' : 's'}: ${s.blankPages.slice(0, 8).join(', ')}${s.blankPages.length > 8 ? '…' : ''}. Check they are intended.`, undefined, 'pages ' + s.blankPages.join(','));
-  // things only the finished file can show
-  if (profile.standard === 'x1a' || profile.standard === 'x4') add('pdfx', 'pending', `${profile.standard === 'x1a' ? 'PDF/X-1a:2001' : 'PDF/X-4'} compliance is established only by the final PDF preflight.`);
-  if (profile.maxInk !== null) add('ink', 'pending', `Total ink coverage (limit ${profile.maxInk}%) is measured on the final PDF.`);
-  if (profile.blackTextPt !== null) add('black', 'pending', `100% black for text of ${profile.blackTextPt} pt or smaller is checked on the final PDF.`);
+  // Requirements Imprint cannot satisfy or verify itself: its PDFs are RGB with live transparency. They stay on the profile, never reported as passed.
+  const ext = 'Needs external conversion or verification (Imprint does not convert colour or certify PDF/X).';
+  if (profile.standard === 'x1a' || profile.standard === 'x4') add('pdfx', 'unverifiable', `${profile.standard === 'x1a' ? 'PDF/X-1a:2001' : 'PDF/X-4'} is required. ${ext}`);
+  if (profile.color === 'cmyk') add('color', 'unverifiable', `${profile.name} wants CMYK output. Imprint exports RGB. ${ext}`);
+  if (profile.color === 'gray') add('color', 'unverifiable', `${profile.name} wants grayscale output. ${ext}`);
+  if (profile.transparency === 'flatten') add('transparency', 'unverifiable', `${profile.name} requires flattened transparency. ${ext}`);
+  if (profile.standard !== 'none' && profile.color === 'cmyk') add('icc', 'unverifiable', `Output profile (ICC) and output intent for the printer. ${ext}`);
+  if (profile.maxInk !== null) add('ink', 'unverifiable', `Total ink coverage (limit ${profile.maxInk}%) cannot be measured by Imprint. ${ext}`);
+  if (profile.blackTextPt !== null) add('black', 'unverifiable', `100% black for text of ${profile.blackTextPt} pt or smaller cannot be checked by Imprint. ${ext}`);
   return out;
 }
 

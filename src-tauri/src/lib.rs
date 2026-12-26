@@ -2,8 +2,7 @@ mod artwork;
 mod books;
 mod pdf_export;
 mod docx_export;
-mod pdfx;
-mod pdfx_color;
+mod page_boxes;
 mod print_export;
 mod workspace;
 
@@ -70,7 +69,6 @@ pub fn run() {
             docx_export::docx_write,
             pdf_export::pdf_export_choose,
             pdf_export::pdf_export_run,
-            print_export::icc_choose,
             pdf_export::pdf_export_cancel,
             pdf_export::pdf_export_take_job,
             pdf_export::pdf_export_report,

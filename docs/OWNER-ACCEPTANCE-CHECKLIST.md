@@ -46,6 +46,15 @@ Setup: extract the `cindrix-imprint-windows-portable` artifact, run `cindrix-imp
 - [ ] Publishing > Export current section writes only the section open in the editor (page numbers start at 1).
 - [ ] Disconnect the network and export again: it works.
 
+## 5b. Print production and Word (new)
+- [ ] Publishing > Print production: pick Amazon KDP paperback; the consequences are listed before you confirm. Change trim size, inside margin and page count and watch the readiness list change (blocking items block print export; the ordinary PDF export still works).
+- [ ] Switch on print guides: trim edge, margins, gutter and safe area show in the preview and are absent from the exported PDF.
+- [ ] Export print PDF with bleed: open it in Acrobat or another viewer; check the page boxes (Document Properties or Preflight), 0.125 in bleed on the top, bottom and outside edges, none on the binding edge.
+- [ ] Profiles that ask for PDF/X, CMYK, ink limits or pure-black text list those as "cannot verify, needs external conversion or verification". Convert the print PDF with your own tool and upload it to the printer's file check; Imprint does not claim compliance.
+- [ ] Export to Word (whole book, one chapter, selected chapters). Open the .docx in real Microsoft Word: headings, lists, tables with merged cells, pictures with captions, columns, page numbers, table of contents (update fields), edit and save. With a KDP profile selected the Word file uses the profile's trim size and mirrored margins and warns that bleed needs the print PDF.
+- [ ] Production portable build: export a PDF from the unpacked portable folder (the CI check drives the same steps, but only you can sign off).
+- [ ] Licensing: the five unmodified MPL-2.0 crates (approved 2026-12-26) need their licence text and source-availability notice with any distribution; confirm the notices folder before release.
+
 ## 6. Stylesheets and settings
 - [ ] Settings: stylesheet folder, library folder, shared artwork folder. Choosing a stylesheet changes the preview.
 - [ ] Publishing center: Validate book reports a clean package.
@@ -53,5 +62,4 @@ Setup: extract the `cindrix-imprint-windows-portable` artifact, run `cindrix-imp
 ## Known limitations (decide whether acceptable)
 See `docs/PDF-EXPORT.md` section "Limitations" and `docs/REMEDIATION-PACKAGE-02.md`: picture height cannot be set independently of
 width; pictures cannot be dragged between chapters in chapter-by-chapter preview; mixed named page sizes cannot be exported in
-one PDF; no table of contents, cover page, footnotes or `{.class}` injection (not in the approved first scope); no commercial
-print output (bleed, crop marks, PDF/X, CMYK); PDF export needs Windows WebView2.
+one PDF; no table of contents, cover page, footnotes or `{.class}` injection (not in the approved first scope); no crop marks; Imprint does not convert to CMYK or PDF/X (you convert externally and verify with the printer); PDF export needs Windows WebView2.

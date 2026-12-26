@@ -178,9 +178,8 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
     check(`a ${N}-chapter publication exports to Word`, /Exported \d+ documents? to Word/.test(r.text) && fs.existsSync(big), r.text);
     if (fs.existsSync(big)) { const x = inspect(big, w); check('large Word file holds every word exactly once, in order', x.found.length === w && x.once && x.found.every((q, i) => i === 0 || q >= x.found[i - 1]), `${x.found.length}/${w}`); log(`word large file: ${(fs.statSync(big).size / 1048576).toFixed(2)} MB`); }
   });
-  await section('print PDF export from the real app (page boxes, bleed, PDF/X-4 structure, CMYK)', async () => {
+  await section('print PDF export from the real app (page boxes and bleed)', async () => {
     const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-    const icc = path.join(ROOT, 'synthetic-cmyk.icc'); fs.copyFileSync(path.join(__dirname, '..', 'src-tauri', 'tests-data', 'synthetic-cmyk.icc'), icc);
     const setPrint = (pr) => { const f = path.join(BOOK(), 'book.json'), bj = JSON.parse(fs.readFileSync(f, 'utf8')); bj.print = pr; fs.writeFileSync(f, JSON.stringify(bj, null, 2)); };
     const exportPrintNow = async (label, timeout = 900000) => {
       const t0 = Date.now(), prev = await msg();
@@ -200,7 +199,7 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
     const total = (m.drafts.join(' ').match(/W\d{6}/g) || []).length;
     writeBook({ docs: m.drafts, sections, size: 'letter', columns: 1 });
     // A. general print PDF: 6 x 9 in trim, 0.125 in bleed on the top, bottom and outside edges
-    setPrint({ profileId: 'general-print', trimW: 6, trimH: 9, bleed: 0.125, inside: null, outside: null, minPpi: null, maxInk: null, iccPath: null }); await openAndSettle();
+    setPrint({ profileId: 'general-print', trimW: 6, trimH: 9, bleed: 0.125, inside: null, outside: null, minPpi: null, maxInk: null }); await openAndSettle();
     const a = path.join(OUTDIR, 'native-print.pdf'); fs.rmSync(a, { force: true }); dialog({ path: a });
     let r = await exportPrintNow(/Export print PDF/); log(`print pdf: ${r.text} (${r.ms} ms)`);
     check('print PDF export reports a finished export and says it is not PDF/X', /Exported \d+ pages?/.test(r.text) && /not PDF\/X/.test(r.text), r.text);
@@ -215,24 +214,15 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
       check('every manuscript word is in the print PDF exactly once and in order', x.found.length === total && new Set(x.found).size === total && x.found.every((w, i) => i === 0 || w >= x.found[i - 1]), `${x.found.length}/${total}`);
       check('fonts are embedded', /\/FontFile/.test(x.raw));
     }
-    // B. PDF/X-4: structure and CMYK conversion with a test output profile (a synthetic, deliberately crude profile; colour accuracy is not claimed)
-    setPrint({ profileId: 'commercial-x4', trimW: 6, trimH: 9, bleed: 0.125, inside: null, outside: null, minPpi: null, maxInk: 280, iccPath: icc }); await openAndSettle();
-    const b = path.join(OUTDIR, 'native-x4.pdf'); fs.rmSync(b, { force: true }); dialog({ path: b });
-    r = await exportPrintNow(/Export PDF\/X-4/); log(`x4 pdf: ${r.text} (${r.ms} ms)`);
-    check('PDF/X-4 export reports structure and CMYK conversion and states it is not independently validated', /Exported \d+ pages?/.test(r.text) && /PDF\/X-4 structure and CMYK conversion applied/.test(r.text) && /Not independently validated/.test(r.text) && /no RGB colour left/.test(r.text), r.text);
+    // B. a PDF/X profile still exports an ordinary print PDF with boxes, and the app says PDF/X is external
+    setPrint({ profileId: 'commercial-x4', trimW: 6, trimH: 9, bleed: 0.125, inside: null, outside: null, minPpi: null, maxInk: null }); await openAndSettle();
+    const b = path.join(OUTDIR, 'native-x4-profile.pdf'); fs.rmSync(b, { force: true }); dialog({ path: b });
+    r = await exportPrintNow(/Export print PDF/); log(`x4-profile print pdf: ${r.text} (${r.ms} ms)`);
+    check('a PDF/X-4 profile exports a print PDF and states it is NOT PDF/X-4 (external conversion needed)', /Exported \d+ pages?/.test(r.text) && /NOT PDF\/X-4/.test(r.text) && /external tool/.test(r.text), r.text);
     if (fs.existsSync(b)) {
       const x = await inspect(b);
-      check('PDF/X-4 file is PDF 1.6 with an output intent and the embedded profile', /^%PDF-1\.6/.test(x.raw) && /\/OutputIntents/.test(x.raw) && /\/GTS_PDFX/.test(x.raw) && /\/DestOutputProfile/.test(x.raw));
-      check('PDF/X-4 file has the identification metadata and a trailer ID', /PDF\/X-4/.test(x.raw) && /pdfxid:GTS_PDFXVersion/.test(x.raw) && /\/ID\s*\[/.test(x.raw));
-      check('no DeviceRGB colour remains and CMYK is used', !/DeviceRGB/.test(x.raw) && /DeviceCMYK/.test(x.raw));
-      check('PDF/X-4 trim and bleed boxes are present on every page', x.trim.length === x.doc.numPages && x.bleed.length === x.doc.numPages);
-      check('every manuscript word is in the PDF/X-4 file exactly once and in order', x.found.length === total && new Set(x.found).size === total && x.found.every((w, i) => i === 0 || w >= x.found[i - 1]), `${x.found.length}/${total}`);
-    } else check('PDF/X-4 file exists', false, r.text);
-    // C. PDF/X-4 without an output profile is refused and writes nothing
-    setPrint({ profileId: 'commercial-x4', trimW: 6, trimH: 9, bleed: 0.125, inside: null, outside: null, minPpi: null, maxInk: null, iccPath: null }); await openAndSettle();
-    const c = path.join(OUTDIR, 'native-x4-noprofile.pdf'); fs.rmSync(c, { force: true }); dialog({ path: c });
-    await page.getByRole('button', { name: /Publishing/ }).first().click(); await wait(600);
-    check('PDF/X-4 export is disabled until an output profile is chosen', await page.getByRole('button', { name: /Export PDF\/X-4/ }).isDisabled() && !fs.existsSync(c));
+      check('that file is plain RGB with boxes and without an output intent', !/\/OutputIntents/.test(x.raw) && x.trim.length === x.doc.numPages && x.bleed.length === x.doc.numPages);
+    }
   });
 
   await section('generated PDF opens in the app PDF viewer', async () => {

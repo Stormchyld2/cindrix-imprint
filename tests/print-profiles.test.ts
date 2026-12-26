@@ -47,8 +47,12 @@ describe('printer profiles', () => {
   test('odd page count blocks only profiles that need an even count', () => {
     expect(lvl(evaluate(profileById('ingramspark'), { ...base, pages: 121 }), 'even')).toBe('warn'); expect(evaluate(kdp, { ...base, pages: 121 }).find((f) => f.id === 'even')).toBeUndefined();
   });
-  test('conditions only a finished PDF can show are pending, never passed', () => {
-    const f = evaluate(profileById('lightning-source'), base); expect(lvl(f, 'pdfx')).toBe('pending'); expect(lvl(f, 'ink')).toBe('pending'); expect(lvl(f, 'embed')).toBe('pending');
+  test('colour, ink, PDF/X and transparency requirements are marked as needing external conversion or verification, never passed', () => {
+    const f = evaluate(profileById('lightning-source'), base);
+    for (const id of ['pdfx', 'ink', 'color', 'transparency', 'icc']) expect(lvl(f, id)).toBe('unverifiable');
+    expect(f.find((x) => x.id === 'pdfx')!.message).toMatch(/external conversion or verification/);
+    expect(lvl(f, 'embed')).toBe('pending');
+    expect(lvl(evaluate(profileById('ingramspark'), base), 'black')).toBe('unverifiable');
     expect(lvl(evaluate(kdp, { ...base, pages: null }), 'pages')).toBe('unverifiable');
   });
   test('missing fonts are reported; digital distribution has no printer rules', () => {
