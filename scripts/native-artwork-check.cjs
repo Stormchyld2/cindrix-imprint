@@ -162,7 +162,7 @@ const png = (w, h, rgb = [70, 130, 180]) => {
       await page.getByRole('button', { name: /Workspace/ }).first().click(); await wait(500); await openIntro();
       let doc = '# Manipulation\n\n'; for (let i = 0; i < 36; i++) { doc += `P${String(i).padStart(2, '0')} ${words(58, 'M', i * 58)}\n\n`; if (i === 1) doc += '![blue](artwork/blue.png){width=45}\n\n'; if (i === 9) doc += '![dropped](artwork/dropped.png){width=40 caption="Native caption"}\n\n'; }
       await setDoc(doc); await settle();
-      const md = async () => (await page.locator(EDITOR).innerText()).replace(/\u00a0/g, ' ');
+      const md = async () => { await page.keyboard.press('Control+Shift+S'); await wait(700); return readCh1(); }; // the editor only renders visible lines, so read the saved file
       const mline = async (name) => (await md()).split('\n').find((l) => l.includes(`artwork/${name}`)) || '';
       const index = async (name) => (await md()).split('\n').filter((l) => l.trim()).findIndex((l) => l.includes(`artwork/${name}`));
       const where = async (sel) => (await visibleFrame()).evaluate((q) => { const i = document.querySelector(q); if (!i) return null; const pg = i.closest('.pagedjs_page'), r = i.getBoundingClientRect(), pr = pg.getBoundingClientRect(); return { page: [...document.querySelectorAll('.pagedjs_page')].indexOf(pg), right: (r.left + r.width / 2 - pr.left) > pr.width / 2, w: Math.round(r.width) }; }, sel);
@@ -185,12 +185,14 @@ const png = (w, h, rgb = [70, 130, 180]) => {
       await page.keyboard.press('Control+z'); await settle();
       // drag into the right column of the same page
       const startPos = await where(BLUE), startIdx = await index('blue.png');
-      const rightTarget = await (await visibleFrame()).evaluate(() => { const pg = document.querySelectorAll('.pagedjs_page')[0], pr = pg.getBoundingClientRect(); const ps = [...pg.querySelectorAll('.pagedjs_page_content p[data-src]')].filter((p) => p.getBoundingClientRect().left > pr.left + pr.width / 2); return ps.length ? ps[Math.min(2, ps.length - 1)].textContent.slice(0, 3) : null; });
+      const rightTarget = await (await visibleFrame()).evaluate((pi) => { const pg = document.querySelectorAll('.pagedjs_page')[pi], pr = pg.getBoundingClientRect(); const ps = [...pg.querySelectorAll('.pagedjs_page_content p[data-src]')].filter((p) => p.getBoundingClientRect().left > pr.left + pr.width / 2); return ps.length ? ps[Math.min(2, ps.length - 1)].textContent.slice(0, 3) : null; }, startPos.page);
       const dragTo = async (fromSel, targetLabel) => {
         let a = await reach(fromSel); await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(a.x + 14, a.y + 14, { steps: 4 });
         const f = await visibleFrame(); await f.evaluate((lbl) => { const p = [...document.querySelectorAll('.pagedjs_page_content p[data-src]')].find((e) => e.textContent.startsWith(lbl)); p.scrollIntoView({ block: 'center' }); }, targetLabel); await wait(350);
         const t = await f.evaluate((lbl) => { const p = [...document.querySelectorAll('.pagedjs_page_content p[data-src]')].find((e) => e.textContent.startsWith(lbl)); const r = p.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height * 0.8 }; }, targetLabel); fb = await iframeBox();
-        await page.mouse.move(fb.x + t.x, fb.y + t.y, { steps: 8 }); await page.mouse.up(); await settle();
+        await page.mouse.move(fb.x + t.x, fb.y + t.y, { steps: 8 }); await wait(150);
+        log(`drag ${fromSel.slice(0, 40)} -> ${targetLabel}: target ${JSON.stringify(t)} over ${await f.evaluate((p) => { const e = document.elementFromPoint(p.x, p.y); return e ? e.tagName + ' ' + (e.getAttribute('data-src') || '') + ' ' + (e.closest('.pagedjs_page')?.dataset.pageNumber || '') : 'none'; }, t)}; ghost ${await f.evaluate(() => [...document.body.children].map((c) => c.id || c.className).join(',').slice(0, 80))}`);
+        await page.mouse.up(); await settle();
       };
       check('a right-column paragraph was found on page 1', !!rightTarget, String(rightTarget));
       if (rightTarget) {
@@ -251,7 +253,7 @@ const png = (w, h, rgb = [70, 130, 180]) => {
       const total = Number((/(\d+) pages? ·/.exec(await info()) || [0, 0])[1]);
       const where = {}; for (const t of toks) where[t] = await f.evaluate((tt) => { const i = [...document.querySelectorAll('.pagedjs_page')].findIndex((p) => p.textContent.includes(tt)); return i < 0 ? null : i + 1; }, t);
       const wholeBeta = toks.includes('CHBETA') ? await bf.fn() : null;
-      const img = await f.evaluate(() => { const i = document.querySelector('figure.imprint-fig img'); return i ? [...document.querySelectorAll('.pagedjs_page')].indexOf(i.closest('.pagedjs_page')) + 1 : null; });
+      const img = await f.evaluate(() => { const g = [...document.querySelectorAll('figure.imprint-fig')].find((x) => x.textContent.includes('Alpha cap')); const i = g && g.querySelector('img'); return i ? [...document.querySelectorAll('.pagedjs_page')].indexOf(i.closest('.pagedjs_page')) + 1 : null; });
       await scope.selectOption('chapter'); await until(() => /every chapter measured/.test(document.querySelector('.page-info')?.textContent || ''), null, 240000);
       const measured = Number((/Book: (\d+) pages/.exec(await info()) || [0, 0])[1]);
       check(`${label}: chapter-measured total equals the whole-book page count`, measured === total && total > 0, `${measured} vs ${total}`);
@@ -266,7 +268,7 @@ const png = (w, h, rgb = [70, 130, 180]) => {
           const cb = await bf.fn();
           check(`${label}: column break, page break and spanning table behave the same in chapter mode`, cb.colTop === wholeBeta.colTop && cb.colTop !== null && cb.colRight === wholeBeta.colRight && cb.colRight !== null && cb.pbAfterTail >= 1 && wholeBeta.pbAfterTail >= 1 && JSON.stringify(cb.tbl) === JSON.stringify(wholeBeta.tbl) && cb.tbl.length === 80 && cb.heads >= 2 && cb.pbFirst === true, JSON.stringify({ chapter: { ...cb, tbl: cb.tbl.length }, whole: { ...wholeBeta, tbl: wholeBeta.tbl.length } }));
         }
-        if (t === 'CHALPHA' && img) { const inCh = await fr.evaluate(() => { const i = document.querySelector('figure.imprint-fig img'); return { page: i ? [...document.querySelectorAll('.pagedjs_page')].indexOf(i.closest('.pagedjs_page')) + 1 : null, cap: document.querySelector('figure.imprint-fig figcaption')?.textContent, ok: !!i && i.naturalWidth > 0 }; }); check(`${label}: the captioned picture sits on the same book page in chapter mode`, inCh.ok && inCh.cap === 'Alpha cap' && inCh.page + start - 1 === img, JSON.stringify({ inCh, start, whole: img })); }
+        if (t === 'CHALPHA' && img) { const inCh = await fr.evaluate(() => { const g = [...document.querySelectorAll('figure.imprint-fig')].find((x) => x.textContent.includes('Alpha cap')); const i = g && g.querySelector('img'); return { page: i ? [...document.querySelectorAll('.pagedjs_page')].indexOf(i.closest('.pagedjs_page')) + 1 : null, cap: document.querySelector('figure.imprint-fig figcaption')?.textContent, ok: !!i && i.naturalWidth > 0 }; }); check(`${label}: the captioned picture sits on the same book page in chapter mode`, inCh.ok && inCh.cap === 'Alpha cap' && inCh.page + start - 1 === img, JSON.stringify({ inCh, start, whole: img })); }
       }
       log(`BENCH ${label}: whole book ${total} pages rendered in ${wholeMs} ms wall; chapter mode measured ${measured}`);
     };
@@ -300,12 +302,12 @@ const png = (w, h, rgb = [70, 130, 180]) => {
     // page size and margins through the Layout controls
     const wpx = async () => (await visibleFrame()).evaluate(() => document.querySelector('.pagedjs_page').offsetWidth);
     await openDoc(/Gamma/i); await page.locator('.editor-slot:not([hidden]) .ribbon-tabs').first().getByRole('tab', { name: 'Layout' }).click();
-    const w0 = await wpx(); await page.getByLabel('Page size').selectOption('a5'); await wait(1500); await settle(); const w1 = await wpx();
+    const w0 = await wpx(); await page.locator('.editor-slot:not([hidden]) [aria-label="Page size"]').selectOption('a5'); await wait(1500); await settle(); const w1 = await wpx();
     check('changing the page size repaginates at the new size', w1 < w0 - 100, `${w0} -> ${w1}`); await consistency('after changing the page size to A5', withDelta);
-    await page.locator('.editor-slot:not([hidden]) .ribbon-tabs').first().getByRole('tab', { name: 'Layout' }).click(); await page.getByLabel('Page margin in inches').fill('1'); await page.getByLabel('Page margin in inches').press('Tab'); await wait(1500); await settle();
+    await page.locator('.editor-slot:not([hidden]) .ribbon-tabs').first().getByRole('tab', { name: 'Layout' }).click(); await page.locator('.editor-slot:not([hidden]) [aria-label="Page margin in inches"]').fill('1'); await page.locator('.editor-slot:not([hidden]) [aria-label="Page margin in inches"]').press('Tab'); await wait(1500); await settle();
     check('the margin is saved in book.json', /"margin"\s*:\s*1/.test(fs.readFileSync(path.join(BOOK(), 'book.json'), 'utf8')));
     await consistency('after changing the margins', withDelta);
-    await page.locator('.editor-slot:not([hidden]) .ribbon-tabs').first().getByRole('tab', { name: 'Layout' }).click(); await page.getByLabel('Page size').selectOption(''); await wait(1200);
+    await page.locator('.editor-slot:not([hidden]) .ribbon-tabs').first().getByRole('tab', { name: 'Layout' }).click(); await page.locator('.editor-slot:not([hidden]) [aria-label="Page size"]').selectOption(''); await wait(1200);
     // back to the whole book and record where the Introduction pictures now are, for the restart check
     await scope.selectOption('book'); await openDoc(/ntroduction/i); await settleWhole();
     const rec = await placementNow(); fs.writeFileSync(path.join(ROOT, 'phase1-manipulation.json'), JSON.stringify(rec)); log('final placement ' + JSON.stringify(rec)); await shot('chapters');
@@ -324,7 +326,7 @@ const png = (w, h, rgb = [70, 130, 180]) => {
       await goDashboard();
       check('the library is remembered after a real restart', await page.locator('.book-grid button', { hasText: 'Native Art' }).count() === 1);
       await openBook(); await openIntro();
-      check('the manuscript on disk is what the editor shows', (await page.locator(EDITOR).innerText()).replace(/\u00a0/g, ' ').includes('artwork/blue.png'));
+      check('the manuscript on disk is what the editor shows after restart', (await page.locator(EDITOR).innerText()).includes('Manipulation') && readCh1().includes('artwork/blue.png'));
       await settle(); const f = await visibleFrame();
       check('pictures still load from the Windows disk after restart', await f.evaluate(() => [...document.querySelectorAll('img[data-path]')].length > 0 && [...document.querySelectorAll('img[data-path]')].every((i) => i.complete && i.naturalWidth > 0)));
       await page.getByRole('button', { name: /^Artwork$/ }).click(); await page.waitForSelector('.artlib'); await wait(800);
