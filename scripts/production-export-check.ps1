@@ -91,17 +91,18 @@ try {
     $d } 60 'save dialog'
   if (-not $dlg) { Dump $win 'no save dialog'; throw 'native Save dialog did not appear' }
   Check $true 'the real native Save dialog opens' $dlg.Current.Name
-  $edit = Wait-Element {
-    $cand = $dlg.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))
-    foreach ($e in $cand) { if ($e.GetCurrentPropertyValue($AE::IsValuePatternAvailableProperty) -and -not $e.Current.IsReadOnly -and ($e.Current.AutomationId -eq '1001' -or $e.Current.Name -eq 'File name:')) { return $e } }
-    foreach ($e in $cand) { if ($e.Current.AutomationId -ne 'System.ItemNameDisplay' -and $e.GetCurrentPropertyValue($AE::IsValuePatternAvailableProperty) -and -not $e.Current.IsReadOnly) { return $e } }
-  } 15 'file name'
-  if (-not $edit) { Dump $dlg 'dialog'; throw 'file name box not found' }
-  Log ('file name box: name=' + $edit.Current.Name + ' id=' + $edit.Current.AutomationId)
-  $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($dest)
-  $save = $dlg.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1')))
-  if (-not $save) { Dump $dlg 'dialog'; throw 'Save button not found' }
-  Press $save
+  # The Common Item Dialog's file name box is not reliably exposed through UI Automation, so use the
+  # dialog's own keyboard accelerator (Alt+N = "File name"), then Enter. Real keystrokes to the real dialog.
+  try { $dlg.SetFocus() } catch { }
+  Start-Sleep -Milliseconds 700
+  [System.Windows.Forms.SendKeys]::SendWait('%n')
+  Start-Sleep -Milliseconds 400
+  [System.Windows.Forms.SendKeys]::SendWait('^a')
+  $typed = $dest -replace '([+^%~(){}\[\]])', '{$1}'
+  [System.Windows.Forms.SendKeys]::SendWait($typed)
+  Start-Sleep -Milliseconds 600
+  Log 'typed the destination into the Save dialog'
+  [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
   $ok = Wait-Element { if ((Test-Path $dest) -and (Get-Item $dest).Length -gt 1000) { $true } } 180 'pdf'
   Check ([bool]$ok) 'production export writes the PDF to the chosen destination' $dest
   if ($ok) {
