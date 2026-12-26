@@ -26,8 +26,10 @@ const png = (w, h, rgb = [70, 130, 180]) => {
   const errors = []; page.on('pageerror', (e) => { errors.push(String(e)); log('pageerror: ' + (e.stack || e)); }); page.on('console', (m) => { if (m.type() === 'error') { errors.push(m.text()); log('console: ' + m.text()); } });
   log(`phase ${PHASE}; app url ${page.url()}`);
   const shot = (name) => page.screenshot({ path: REPORT.replace(/\.txt$/, '') + '.' + name + '.png' }).catch(() => {});
-  const section = async (name, fn) => { try { await fn(); } catch (e) { check(`${name}: steps ran`, false, String(e).split('\n')[0].slice(0, 400)); await shot('FAILED-' + name.replace(/\W+/g, '-')); log('page text: ' + (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 600)); } };
+  const section = async (name, fn) => { try { await fn(); } catch (e) { check(`${name}: steps ran`, false, String(e.message || e).split('\n').filter((l) => l.trim()).slice(0, 5).join(' | ').slice(0, 800)); await shot('FAILED-' + name.replace(/\W+/g, '-')); log('page text: ' + (await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 600)); } };
   const wait = (ms) => page.waitForTimeout(ms);
+  // page.waitForFunction evaluates strings and is refused by the app's content security policy; poll with page.evaluate instead.
+  const until = async (fn, arg, timeout = 60000) => { const end = Date.now() + timeout; for (;;) { if (await page.evaluate(fn, arg)) return true; if (Date.now() > end) throw new Error('timed out waiting for ' + fn.toString().replace(/\s+/g, ' ').slice(0, 110)); await wait(300); } };
   const LIB = path.join(ROOT, 'library'), SHARED = path.join(ROOT, 'shared'), INCOMING = path.join(ROOT, 'incoming');
   const BOOK = () => path.join(LIB, fs.readdirSync(LIB).find((d) => fs.existsSync(path.join(LIB, d, 'book.json'))));
   const ART = () => path.join(BOOK(), 'artwork'), CH1 = () => path.join(BOOK(), 'manuscript', 'chapters', '01-introduction.md');
@@ -36,7 +38,7 @@ const png = (w, h, rgb = [70, 130, 180]) => {
   const EDITOR = '.editor-slot:not([hidden]) .cm-content';
   const visibleFrame = async () => { const h = await page.locator('iframe[src*="preview-frame"][style*="visibility: visible"]').first().elementHandle({ timeout: 3000 }); const f = await h.contentFrame(); await h.dispose(); if (!f) throw new Error('no preview frame'); return f; };
   const iframeBox = () => page.locator('iframe[src*="preview-frame"][style*="visibility: visible"]').first().boundingBox();
-  const settle = async () => { await wait(800); await page.waitForFunction(() => /Paged\.js: Rendered/.test(document.querySelector('.header-status')?.textContent || '') && /pages? ·/.test(document.querySelector('.page-info')?.textContent || ''), null, { timeout: 120000 }); await wait(400); };
+  const settle = async () => { await wait(800); await until(() => /Paged\.js: Rendered/.test(document.querySelector('.header-status')?.textContent || '') && /pages? ·/.test(document.querySelector('.page-info')?.textContent || ''), null, 120000); await wait(400); };
   const goDashboard = async () => { await page.getByRole('button', { name: /Dashboard/ }).first().click(); await wait(500); };
   const openBook = async () => {
     await goDashboard();
@@ -173,7 +175,8 @@ const png = (w, h, rgb = [70, 130, 180]) => {
       // resize with the south-east handle
       const w0 = (await where(BLUE)).w, md0 = await mline('blue.png');
       const hb = await f0.evaluate(() => { const r = document.querySelector('#handles .handle[data-corner=se]').getBoundingClientRect(); return { x: r.left + 6, y: r.top + 6 }; }); let fb = await iframeBox();
-      await page.mouse.move(fb.x + hb.x, fb.y + hb.y); await page.mouse.down(); await page.mouse.move(fb.x + hb.x - 60, fb.y + hb.y - 20, { steps: 8 }); await page.mouse.up(); await settle();
+      const hit = await f0.evaluate((p) => { const e = document.elementFromPoint(p.x, p.y); return e ? (e.id || '') + '.' + e.className + ' ' + e.tagName : 'none'; }, hb); log(`resize: handle point ${JSON.stringify(hb)} hits ${hit}; iframe box ${JSON.stringify(fb)}; page.info before: ${(await page.locator('.page-info').innerText()).slice(0, 60)}`);
+      await page.mouse.move(fb.x + hb.x, fb.y + hb.y); await page.mouse.down(); await page.mouse.move(fb.x + hb.x - 60, fb.y + hb.y - 20, { steps: 8 }); await wait(200); log('resize: width style during drag: ' + await f0.evaluate(() => document.querySelector('img.imprint-selected')?.style.width + ' / ' + (document.querySelector('img.imprint-selected')?.closest('figure')?.style.width || '-'))); await page.mouse.up(); await settle();
       const md1 = await mline('blue.png'), w1 = (await where(BLUE)).w;
       check('dragging a handle resizes the picture and writes the width to the Markdown', w1 < w0 && md1 !== md0 && /width=\d+/.test(md1), `${w0}px -> ${w1}px | ${md0} -> ${md1}`);
       await page.locator(EDITOR).click(); await page.keyboard.press('Control+z'); await settle();
@@ -242,21 +245,21 @@ const png = (w, h, rgb = [70, 130, 180]) => {
       }),
     });
     const bf = betaFacts();
-    const settleWhole = async () => { await scope.selectOption('book'); await page.waitForFunction(() => !/chapter \d+ of/.test(document.querySelector('.page-info')?.textContent || '') && /pages? · rendered/.test(document.querySelector('.page-info')?.textContent || ''), null, { timeout: 120000 }); await settle(); };
+    const settleWhole = async () => { await scope.selectOption('book'); await until(() => !/chapter \d+ of/.test(document.querySelector('.page-info')?.textContent || '') && /pages? · rendered/.test(document.querySelector('.page-info')?.textContent || ''), null, 120000); await settle(); };
     const consistency = async (label, toks) => {
       const t0 = Date.now(); await settleWhole(); const wholeMs = Date.now() - t0; const f = await visibleFrame();
       const total = Number((/(\d+) pages? ·/.exec(await info()) || [0, 0])[1]);
       const where = {}; for (const t of toks) where[t] = await f.evaluate((tt) => { const i = [...document.querySelectorAll('.pagedjs_page')].findIndex((p) => p.textContent.includes(tt)); return i < 0 ? null : i + 1; }, t);
       const wholeBeta = toks.includes('CHBETA') ? await bf.fn() : null;
       const img = await f.evaluate(() => { const i = document.querySelector('figure.imprint-fig img'); return i ? [...document.querySelectorAll('.pagedjs_page')].indexOf(i.closest('.pagedjs_page')) + 1 : null; });
-      await scope.selectOption('chapter'); await page.waitForFunction(() => /every chapter measured/.test(document.querySelector('.page-info')?.textContent || ''), null, { timeout: 240000 });
+      await scope.selectOption('chapter'); await until(() => /every chapter measured/.test(document.querySelector('.page-info')?.textContent || ''), null, 240000);
       const measured = Number((/Book: (\d+) pages/.exec(await info()) || [0, 0])[1]);
       check(`${label}: chapter-measured total equals the whole-book page count`, measured === total && total > 0, `${measured} vs ${total}`);
       for (const t of toks) {
         const re = new RegExp(t.slice(2).charAt(0) + t.slice(3).toLowerCase(), 'i'); const t1 = Date.now();
         await openDoc(t === 'CHINTRODUCTION' ? /ntroduction/i : re);
-        await page.waitForFunction((tt) => /chapter \d+ of/.test(document.querySelector('.page-info')?.textContent || '') && [...document.querySelectorAll('iframe[src*="preview-frame"]')].length > 0, t, { timeout: 120000 }); await settle();
-        const fr = await visibleFrame(); await page.waitForFunction(() => true); const has = await fr.evaluate((tt) => document.body.textContent.includes(tt), t);
+        await until(() => /chapter \d+ of/.test(document.querySelector('.page-info')?.textContent || '') && document.querySelectorAll('iframe[src*="preview-frame"]').length > 0, null, 120000); await settle();
+        const fr = await visibleFrame(); const has = await fr.evaluate((tt) => document.body.textContent.includes(tt), t);
         const start = Number((/pages (\d+)–/.exec(await info()) || [0, 0])[1]);
         check(`${label}: ${t} starts on book page ${where[t]} in chapter mode`, has && start === where[t], `chapter mode ${start}, whole book ${where[t]}, ${Date.now() - t1} ms`);
         if (t === 'CHBETA' && wholeBeta) {
@@ -304,7 +307,7 @@ const png = (w, h, rgb = [70, 130, 180]) => {
     await consistency('after changing the margins', withDelta);
     await page.getByLabel('Page size').selectOption(''); await wait(1200);
     // back to the whole book and record where the Introduction pictures now are, for the restart check
-    await scope.selectOption('book'); await openDoc(/ntroduction/i); await settleWhole(); await page.waitForFunction(() => document.querySelector('img[data-path="artwork/blue.png"]') || true);
+    await scope.selectOption('book'); await openDoc(/ntroduction/i); await settleWhole();
     const rec = await placementNow(); fs.writeFileSync(path.join(ROOT, 'phase1-manipulation.json'), JSON.stringify(rec)); log('final placement ' + JSON.stringify(rec)); await shot('chapters');
   });
 
