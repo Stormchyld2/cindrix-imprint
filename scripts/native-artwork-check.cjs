@@ -94,7 +94,7 @@ const png = (w, h, rgb = [70, 130, 180]) => {
       await setDoc(`# Introduction\n\nFirst paragraph before.\n\nSecond paragraph.\n\nThird paragraph after.\n`);
       await settle();
       await page.locator(EDITOR).click(); await page.keyboard.press('Control+Home'); for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown'); await page.keyboard.press('End');
-      await page.locator('.ribbon-tabs').first().getByRole('tab', { name: 'Insert' }).click(); await page.getByRole('button', { name: 'Insert artwork' }).click(); await page.waitForSelector('.modal.library .lib-item');
+      await page.locator('.editor-slot:not([hidden]) .ribbon-tabs').first().getByRole('tab', { name: 'Insert' }).click(); await page.getByRole('button', { name: 'Insert artwork' }).click(); await page.waitForSelector('.modal.library .lib-item');
       await page.getByRole('button', { name: 'Cancel' }).click(); await wait(300); check('cancelling the selector inserts nothing', !(await page.locator(EDITOR).innerText()).includes('artwork/'));
       await page.getByRole('button', { name: 'Insert artwork' }).click(); await page.waitForSelector('.modal.library .lib-item');
       await page.locator('.modal.library .lib-item[data-path="artwork/red.png"]').click(); await page.getByRole('button', { name: 'Insert', exact: true }).click(); await wait(700);
@@ -144,7 +144,7 @@ const png = (w, h, rgb = [70, 130, 180]) => {
       check('the shared library lists the pictures on the shared folder', await page.locator('.artlib .lib-item').count() === 2, String(await page.locator('.artlib .lib-item').count()));
       await page.getByRole('button', { name: /Workspace/ }).first().click(); await wait(400); await openIntro();
       await page.locator(EDITOR).click(); await page.keyboard.press('Control+End');
-      await page.locator('.ribbon-tabs').first().getByRole('tab', { name: 'Insert' }).click(); await page.getByRole('button', { name: 'Insert artwork' }).click(); await page.waitForSelector('.modal.library');
+      await page.locator('.editor-slot:not([hidden]) .ribbon-tabs').first().getByRole('tab', { name: 'Insert' }).click(); await page.getByRole('button', { name: 'Insert artwork' }).click(); await page.waitForSelector('.modal.library');
       await page.locator('.modal.library').getByRole('tab', { name: 'Shared library' }).click(); await wait(500);
       await page.locator('.modal.library .lib-item[data-path="logo.png"]').click(); await page.getByRole('button', { name: 'Insert', exact: true }).click(); await wait(900); await page.keyboard.press('Control+s'); await wait(900);
       const t = readCh1(); const copy = path.join(ART(), 'logo.png');
@@ -299,7 +299,7 @@ const png = (w, h, rgb = [70, 130, 180]) => {
     const withDelta = ['CHINTRODUCTION', 'CHBETA', 'CHGAMMA', 'CHDELTA']; await consistency('after inserting a chapter', withDelta);
     // page size and margins through the Layout controls
     const wpx = async () => (await visibleFrame()).evaluate(() => document.querySelector('.pagedjs_page').offsetWidth);
-    await openDoc(/Gamma/i); await page.locator('.ribbon-tabs').first().getByRole('tab', { name: 'Layout' }).click();
+    await openDoc(/Gamma/i); await page.locator('.editor-slot:not([hidden]) .ribbon-tabs').first().getByRole('tab', { name: 'Layout' }).click();
     const w0 = await wpx(); await page.getByLabel('Page size').selectOption('a5'); await wait(1500); await settle(); const w1 = await wpx();
     check('changing the page size repaginates at the new size', w1 < w0 - 100, `${w0} -> ${w1}`); await consistency('after changing the page size to A5', withDelta);
     await page.getByLabel('Page margin in inches').fill('1'); await page.getByLabel('Page margin in inches').press('Tab'); await wait(1500); await settle();
