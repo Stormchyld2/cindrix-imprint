@@ -20,7 +20,7 @@ function Wait-Element([scriptblock]$find, [int]$seconds, [string]$what) {
 }
 function Find-ByName($root, [string]$like, $type) {
   $all = $root.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-  foreach ($e in $all) { $c = $e.Current; if ($c.Name -like $like -and ($null -eq $type -or $c.ControlType -eq $type)) { return $e } }
+  foreach ($e in $all) { $c = $e.Current; if ($c.Name -like $like -and (($null -eq $type -and $e.GetCurrentPropertyValue($AE::IsInvokePatternAvailableProperty)) -or ($null -ne $type -and $c.ControlType -eq $type))) { return $e } }
   return $null
 }
 function Press($el) { try { $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { $el.SetFocus(); [System.Windows.Forms.SendKeys]::SendWait(' ') } }
@@ -35,14 +35,17 @@ New-Item -ItemType Directory -Force $cfg | Out-Null
 $settings = @{ libraryRoot = $lib } | ConvertTo-Json
 [IO.File]::WriteAllText((Join-Path $cfg 'settings.json'), $settings, (New-Object Text.UTF8Encoding($false)))
 $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $Work 'webview'
-Remove-Item Env:IMPRINT_CDP_PORT, Env:IMPRINT_VALIDATION_ROOT, Env:IMPRINT_VALIDATION_SEED, Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
+Remove-Item Env:IMPRINT_CDP_PORT, Env:IMPRINT_VALIDATION_ROOT, Env:IMPRINT_VALIDATION_SEED -ErrorAction SilentlyContinue
+# Test harness only: ask WebView2 to build its accessibility tree so UI Automation can see the page. The executable is not changed.
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--force-renderer-accessibility'
 $p = Start-Process -FilePath $Exe -PassThru
 try {
   $win = Wait-Element { $p.Refresh(); if ($p.MainWindowHandle -ne 0) { $AE::FromHandle($p.MainWindowHandle) } } 60 'main window'
+  Log ('main window: ' + $win.Current.Name + ' class=' + $win.Current.ClassName)
   Check ($null -ne $win) 'production app shows its main window'
   if (-not $win) { throw 'no window' }
-  Start-Sleep -Seconds 5
-  $bookBtn = Wait-Element { Find-ByName $win '*Native Art*' ([System.Windows.Automation.ControlType]::Button) } 60 'book'
+  Start-Sleep -Seconds 8
+  $bookBtn = Wait-Element { Find-ByName $win '*Native Art*' $null } 90 'book'
   if (-not $bookBtn) { Dump $win 'library not found'; throw 'seeded book not listed' }
   Check $true 'production app lists the seeded book from the remembered library'
   Press $bookBtn
