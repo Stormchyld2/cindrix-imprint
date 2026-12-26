@@ -110,17 +110,19 @@ jobs:
               node scripts/native-artwork-check.cjs $report
               $code = $LASTEXITCODE
               "Phase $phase exit: $code" | Add-Content $diag
-              if ($code -ne 0) { throw "Native artwork check phase $phase failed: $code" }
+              if ($code -ne 0) { $script:artFailed = "$script:artFailed phase $phase exit $code;" }
             } finally {
               if ($p -and !$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
               Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedgewebview2|cindrix-imprint' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
               Start-Sleep -Seconds 3
             }
           }
+          $script:artFailed = ''
           Invoke-Phase '1'
           Invoke-Phase '2'
           "Files left on disk:" | Add-Content $diag
           Get-ChildItem -Recurse $root | Select-Object -ExpandProperty FullName | Add-Content $diag
+          if ($script:artFailed) { throw "Native artwork check failed:$script:artFailed" }
       - name: Compile production portable executable
         if: env.PACKAGE == 'portable'
         shell: pwsh
