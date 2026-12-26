@@ -1,0 +1,88 @@
+name: Windows desktop prototype
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/publisher-workspace]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm install
+      - run: npm run check
+      - name: Test dynamic rendering pipeline
+        shell: pwsh
+        run: |
+          $work = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'publisher-render-test')
+          node scripts/render-book.mjs prototype $work.FullName all
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $work.FullName 'publication.pdf'))) { throw 'Render failed' }
+      - run: npm install --no-save @tauri-apps/cli@2
+      - name: Generate application icon from approved emblem
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          New-Item -ItemType Directory -Force src-tauri/icons
+          $source = [System.Drawing.Image]::FromFile("$pwd/public/images/blackbox-publisher-logo.png")
+          $side = [Math]::Min($source.Height, [int]($source.Width * 0.295))
+          $bitmap = New-Object System.Drawing.Bitmap(64,64)
+          $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+          $graphics.Clear([System.Drawing.Color]::Transparent)
+          $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+          $graphics.DrawImage($source, [System.Drawing.Rectangle]::new(0,0,64,64), [System.Drawing.Rectangle]::new(0,0,$side,$source.Height), [System.Drawing.GraphicsUnit]::Pixel)
+          $icon = [System.Drawing.Icon]::FromHandle($bitmap.GetHicon())
+          $stream = [System.IO.File]::Create("$pwd/src-tauri/icons/icon.ico")
+          $icon.Save($stream)
+          $stream.Dispose()
+          $graphics.Dispose()
+          $bitmap.Dispose()
+          $source.Dispose()
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - run: npx tauri build --no-bundle
+      - name: Assemble portable engine and browser
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $portable = Join-Path $pwd 'portable'
+          $engine = Join-Path $portable 'engine'
+          New-Item -ItemType Directory -Force "$engine/scripts" | Out-Null
+          Copy-Item src-tauri/target/release/blackbox-publisher.exe $portable
+          Copy-Item (Get-Command node.exe).Source "$engine/node.exe"
+          Copy-Item scripts/render-book.mjs "$engine/scripts/"
+          Copy-Item prototype "$engine/prototype" -Recurse
+          Copy-Item (Join-Path $env:RUNNER_TEMP "publisher-render-test/publication.pdf") "$engine/reference.pdf"
+          Copy-Item package.json,package-lock.json $engine
+          Push-Location $engine
+          npm ci --omit=dev
+          if ($LASTEXITCODE -ne 0) { throw 'Engine dependency installation failed' }
+          # Reuse the exact browser downloaded by the successful Vivliostyle render.
+          $cache = Join-Path $env:LOCALAPPDATA 'vivliostyle/browsers'
+          if (!(Test-Path $cache)) { throw "Vivliostyle browser cache missing: $cache" }
+          Copy-Item $cache "$engine/browsers" -Recurse
+          $chrome = @(Get-ChildItem "$engine/browsers" -Recurse -File -Filter chrome.exe)
+          if ($chrome.Count -ne 1) { throw "Expected one cached Chrome executable; found $($chrome.Count)" }
+          $relative = [System.IO.Path]::GetRelativePath($engine, $chrome[0].FullName)
+          Set-Content -Path "$engine/browser-path.txt" -Value $relative -Encoding utf8
+          Write-Host "Bundled browser: $relative"
+          Pop-Location
+          Copy-Item docs/THIRD-PARTY-LICENSES.md "$portable/"
+          Copy-Item docs/PORTABLE-WINDOWS.md "$portable/"
+          $work = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'portable-render-test')
+          $book = Get-Content "$engine/prototype/book.json" -Raw | ConvertFrom-Json
+          $drafts = @($book.sections | ForEach-Object { Get-Content (Join-Path "$engine/prototype" $_.path) -Raw })
+          $drafts[1] += "`n`nPortable draft regression marker.`n"
+          @{drafts=$drafts;stylesheet=(Get-Content (Join-Path "$engine/prototype" $book.css) -Raw)} | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $work.FullName "drafts.json") -Encoding utf8NoBOM
+          $rootPath = "\\?\" + (Join-Path $engine "prototype")
+          $workPath = "\\?\" + $work.FullName
+          Push-Location $engine
+          & "$engine/node.exe" "$engine/scripts/render-book.mjs" $rootPath $workPath all
+          Pop-Location
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $work.FullName 'publication.pdf'))) { throw 'Portable rendering failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BlackBox-Publisher-Portable-Windows-x64
+          path: portable/
+          if-no-files-found: error

@@ -1,5 +1,11 @@
 # Roadmap
 
+> **Superseded in part (owner directives of 2026-12-25).** The milestone table below is the original M0-based plan, kept
+> for traceability. The owner has since directed that the Blackbox Publisher application is the functional foundation
+> (migration done, see `docs/inherited/MIGRATION-REGISTER.md`) and set the development sequence and the 22-step core
+> acceptance test. The "Only the milestone marked authorized" rule still applies: do not start later stages without
+> owner approval. Full roadmap reconciliation is deferred. See `docs/CONTRADICTION-REVIEW.md`.
+
 Only the milestone marked **authorized** may be worked on. Implementation decisions for M1
 onward need owner approval.
 

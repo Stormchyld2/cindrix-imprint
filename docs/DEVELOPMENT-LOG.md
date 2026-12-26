@@ -26,3 +26,101 @@ The repository was empty when work began: no commits and no branches.
   Imprint or Windows.
 
 **Next:** stopped for owner review. M1 is not authorized.
+
+## 2026-12-25 (UTC): Donor and renderer assessment
+
+Added `docs/research/RENDERER-ASSESSMENT.md`: donor classification, Paged.js vs Vivliostyle vs Homebrewery comparison (tested in WebKitGTK on Linux; nothing on Windows), AGPL notes, recommended M1 approach and revised estimate. M1 not started; waiting for owner approval of D8 to D10.
+
+## 2026-12-25 (UTC): Blackbox-Publisher application migrated
+
+Imported the application from Stormchyld2/Blackbox-Publisher `feature/publisher-workspace` (a931f3e) as the
+foundation (see `docs/inherited/PROVENANCE.md`), rebranded it, and merged dependencies. Checked on Linux only:
+`npm run check` (0 errors, 8 warnings), `vitest` 3 passed, `node --test` 1 passed, `cargo test` 6 passed, the
+debug app builds and launches under Xvfb and shows the Imprint dashboard and editor workspace.
+Not working or not verified: PDF preview and export (the inherited engine expects a Windows portable package with
+node.exe and a bundled browser, so the app shows "Engine Offline"), anything on Windows, native file dialogs.
+The preview is still the inherited PDF preview; the paginated HTML preview is the next assignment.
+
+## 2026-12-25 (UTC): Migration closure
+
+- Merged `main` into the migration branch (README conflict; main's direction text kept).
+- `docs/inherited/MIGRATION-REGISTER.md` accounts for all 45 Blackbox files (10 identical, 6 modified, 8 relocated,
+  13 replaced by Imprint equivalents, 8 omitted); originals are archived inactive under
+  `docs/inherited/blackbox-publisher-a931f3e/`; `npm run verify:migration` checks the register.
+- Merged missing safeguards from the Blackbox `AGENTS.md` and `CODING-GUARDRAILS.md` into `AGENTS.md`.
+- Added `docs/CODE-REUSE-REGISTER.md`, `docs/PLUGIN-REGISTER.md`, `docs/CONTRADICTION-REVIEW.md`,
+  `docs/RENDERING-REGRESSION.md`, `docs/WINDOWS-PACKAGING.md`.
+- Windows workflow: Portable ZIP (default), Installer or Both; runs on pull requests as the single CI. Renderer-dependent
+  regression tests recorded as pending; the Windows path normaliser is extracted and unit-tested.
+- Inherited window settings restored (maximized, 900x600 minimum).
+
+Windows evidence (GitHub Actions, windows-latest): run 51708023570 (portable, commit b5411d5) passed type-check, vitest, `cargo test`
+(6 of 6) and the build; the ZIP was extracted to a new folder and `cindrix-imprint.exe` was still running after 15 s with
+window title "Cindrix Imprint". Artifact `cindrix-imprint-windows-portable` (3.4 MB: exe, README, BUILD-INFO, licence lists).
+Not verified: using the app, offline operation on a clean machine, behaviour without WebView2. This is a development build with no PDF engine.
+
+## Remediation checkpoint (PR 1, from 2151f5b)
+Done and tested (vitest 11, cargo 14, migration register): verified save (temp file, exact read-back, real path shown), Save / Save All / Ctrl+S / Ctrl+Shift+S, per-document dirty dots, close guard (Rust `CloseRequested` plus dialog), external-change check on focus with conflict banner and reload, `reload_book`, chapter panel (add, rename, up, down, remove keeps file, drag-and-drop via `manage_section` `move`), icon toolbar, table dialog, library open/change/refresh with remembered location in `settings.json`, steel blue CSS variables, hidden scrollbars, honest "no live preview / PDF export" wording, explicit window maximize in setup, workflow uploads the folder (no nested ZIP).
+Save-failure root cause: not reproduced on Linux; found no Ctrl+S binding, saves only for the selected tab, CRLF rewritten to LF, saved path never shown. Unverified on Windows.
+Outstanding: Windows retest by owner; live manuscript preview (Paged.js) and PDF export (WebView2) are the next rendering assignment, not part of this one.
+
+## Live page preview checkpoint (PR 1)
+Authorized by the owner after the remediation round. Done, with evidence from a real run (Chromium via Playwright against the built front end, Tauri calls mocked; not run in the Windows app yet):
+- Right pane "Pages": Paged.js 0.5.0 (MIT) renders the Markdown of every section plus the book CSS into paginated pages in an iframe, from the unsaved editor text, debounced (350 ms), latest-wins (the render in flight is destroyed), double-buffered, restoring the reading position. Typing text appeared in the pages without saving. The old PDF pane is now the separate "PDF viewer" tab. No PDF is generated for the preview.
+- Bidirectional: every block carries its source line (`data-src`). Clicking page text moves the editor cursor to that line; moving the cursor scrolls and highlights the block in the pages. Pages are derived only; all edits go through the Markdown text and the normal safe-save path.
+- Images: drop from Explorer (copied into `artwork/` by `import_image`, never overwrites, original untouched), drag from the sidebar Artwork list, `![alt](artwork/x.png){width=40 align=left wrap=off rotate=90 crop=t,r,b,l}` in the Markdown (relative paths). Clicking an image in the pages opens width, align, wrap, rotate and crop controls that rewrite only that attribute block. Rotate and crop are CSS-only. Text wraps around left/right images (float).
+- `dragDropEnabled` is now false in `tauri.conf.json`: on Windows the native file-drop handler otherwise blocks HTML5 drag and drop (it would have broken the chapter drag reordering as well).
+Editable page workspace (second checkpoint): on-page selection with corner resize handles, drag to move (drops before/after the block under the pointer; left/right third sets alignment), Delete to remove, drop from Explorer or the Artwork list onto the pages, double-click a paragraph to edit its Markdown in place, tools panel for width, align, wrap, spacing, rotate, crop and anchor (with text, or fixed to page N with x/y that overlays the page without reflowing). `\pagebreak` on its own line is a manual page break; page size, margins and CSS are untouched. Every change is a single editor transaction (Undo works; cursor, scroll and unsaved text are kept). A float between blocks made Paged.js hang at some page boundaries, so floated images are emitted at the start of the next paragraph.
+20-page acceptance run (`scripts/e2e-preview.cjs`, Chromium, Tauri calls mocked; 26 pages, 12,000 numbered words): insert on page 5, half-page (55% of the content height), resize by handle, move to page 8 aligned right, remove, undo, on-page text edit: all passed with no lost, duplicated, out-of-order, clipped or covered words; removal restored the original Markdown byte for byte.
+Outstanding / not verified: nothing was run in the Windows app (WebView2); crop is numeric only; moving an image to another chapter by dragging is not supported (use the Artwork list); fixed-page images overlay text by design; fenced code containing image syntax would render as an image; native WebView2 PDF export not started.
+
+## Homebrewery round checkpoint (separate from the live preview commits)
+Assessment: `docs/research/HOMEBREWERY-ASSESSMENT.md`. Added `{{...}}` blocks and spans, `:::`, `\page`, `\column`, extended tables, definition lists, sub/superscript, and an Insert menu with neutral Markdown and CSS snippets (callout, sidebar, reference box, breaks, page numbers, running header, columns, background, fonts). GUI run (`scripts/e2e-homebrewery.cjs`): all steps passed, incl. no lost words, click-to-source on a callout, Save All, reopen from the saved files. Attribution: `docs/CODE-REUSE-REGISTER.md`, `docs/third-party/`. Not done / for owner: `{.class}` injection and variables (design change), emoji/icon fonts (D&D assets), Windows run.
+
+## Native Windows acceptance remediation (from de61538)
+Defects, causes, fixes and evidence: `docs/DEVELOPMENT-REGISTER.md`, section "Windows acceptance defects". Verification: Chromium with mocked Tauri (`scripts/e2e-preview.cjs`, `e2e-homebrewery.cjs`, `e2e-csp.cjs`) is **not** proof of native behaviour; the first Windows test failed although these passed. The Windows workflow now starts the real app, attaches to its WebView2 through the remote-debugging port and runs `scripts/native-preview-check.cjs` (pages appear, typing updates, manual Render, source mapping); the result is `NATIVE-CHECK.txt` in the artifact and a failed check fails the run. Interactive acceptance on Windows is still the owner's. Not done by design: PDF export, class/variable injection, statblocks.
+
+
+## 2026-12-25 — Owner-authorized preview lifecycle and viewport repair
+Windows owner evidence at d3ade64: styled pages render but are horizontally clipped; hiding/reopening Pages or switching PDF tabs leaves a blank pane. Source review found scheduler retaining a detached host. Rebind scheduler to host lifetime; cancel disposed jobs and bound message waits; use Homebrewery-inspired CSS zoom on derived pages, fit width/page and explicit zoom; isolate viewport from body column geometry; hide vertical scrollbar in iframe; remove unavailable sample PDF test button (Open PDF retained). Homebrewery reference: naturalcrit/homebrewery eafaba4 client/homebrew/brewRenderer/brewRenderer.jsx and .less; Obsidian public API lifecycle only, no proprietary code reused. Native verification remains outstanding; no claim of Windows acceptance. Existing native CDP attachment failure not repaired in this checkpoint.
+
+
+## 2026-12-25 — Native validation gate
+Owner requires successful native validation before another test build. Fixed-port CDP attachment repeatedly failed; root cause not established. Try isolated WebView2 profile and dynamic port discovery, add native fit/zoom/remount checks and failure diagnostics. Portable artifact only on successful validation. Explicit round name independent of PR title. No Vivliostyle cleanup. Execution pending.
+
+
+## 2026-12-25 — Separate validation from packaging
+Run 51802914743 launched and maximized Imprint, but WebView2 process command line lacked the requested remote debugging flags; DevToolsActivePort was absent. Owner approved validation-only PR workflow, explicit manual packaging after native success. This checkpoint changes workflow sequencing only; CDP attachment remains unresolved. Renderer consolidation approved and queued, not implemented.
+
+
+## 2026-12-25 — Renderer retirement checkpoint 1
+Remove obsolete frontend PDF refresh, readiness and render commands; remove backend renderer discovery, subprocess and sample PDF commands. Preserve book and artwork operations, PDF.js viewer and existing Paged.js scheduler. Scheduler reports actual lifecycle status to shared header and publishing center. PDF export explicitly disabled. Dependency/script retirement and native validation pending; no claim of completion.
+
+
+## 2026-12-25 — Renderer retirement checkpoint 2
+Removed root Vivliostyle CLI dependency and pruned lockfile graph from 903 to 205 reachable package entries (including root), preserving retained locked versions and metadata. All required dependency edges resolved in static traversal; npm ci validation pending. Archived original and modified CLI scripts and unchanged configuration; updated migration register. No PDF export replacement or portable package.
+
+
+## 2026-12-25 — Native CDP validation checkpoint
+Tauri 2.13.1 / Wry 0.58.2: validation-only Cargo feature and window config, programmatic arguments preserving observed Wry defaults, isolated target directory, nonzero loopback port, endpoint-first attachment, three exit categories and process diagnostics. Production builds use the normal config and target directory. Runner token groups captured; alternate elevation not tested. Native compilation and execution pending. Port allocation has a release-to-launch race; bounded bind-conflict retry remains pending.
+
+
+## 2026-12-25 — Native preview validation passed; stabilization batch
+Run 51807816238 at acfa318: npm ci, Svelte/TypeScript, six frontend test files, migration verification, 19 Rust tests and native validation passed. Real WebView2 CDP attached; four pages / 5487 characters rendered in 126 ms; live unsaved edit, manual refresh (84 ms), 54 source mappings, Fit Width, Fit Page, 100% zoom, PDF tab return and preview remount passed. Zero native page/console errors. Production packaging skipped. Frontend CodeMirror TextTile.coordsIn / LayerView.measure emitted missing Range.getClientRects exceptions in JSDOM; test-only missing geometry shims added, not a renderer change. Manual refresh now requires a different completed visible frame. Active reuse and packaging documentation reconciled; retired dependency tripwire and production binary marker check added. Marker check is a targeted safeguard, not a comprehensive binary audit. New batch validation pending; owner acceptance, full native artwork tests, PDF export, clean-machine behavior, alternate elevation and port bind retry remain outstanding.
+
+## 2026-12-25 — Manual acceptance remediation (WP1–WP6)
+Baseline f3f4ca0. Commits: 3e2ce40 layout/pagination, eb1ef15 workspace state/navigation/Draft, a4affa2 stylesheets/Settings, bc8e696 editing controls/snippets/Homebrewery comparison, e9b8fe7 native harness fixtures plus three defects they exposed (column breaks, stranded table row, click-reveal), 54ff70f audit note. Details and evidence: docs/MANUAL-ACCEPTANCE-REMEDIATION.md.
+
+## 2026-12-26 — Remediation Package 02: native artwork, editing, chapters, breaks
+Baseline 0afbba3. Commits: 7da3596 (native seed hook, native artwork/chapter script, break comment blocks), 454c748 (e2e-breaks), 7ca1e7c, 4d9d232, 37614e8, f63cdb2, 8d77151, 946857b, 5bc5c60 (native script and CI fixes; preview-pane CSS fix N-01).
+Method: validation-only build seeds a real library and shared folder on the runner disk; `scripts/native-artwork-check.cjs` drives the real WebView2 over CDP and reads the disk with node; two launches with one profile (workflows, then a real restart).
+Result at 5bc5c60 (run 51888979839): 140 checks passed, 0 failed, in both launches. Earlier runs failed on harness mistakes (hidden-editor selectors, CSP blocking waitForFunction, virtualised editor, unsaved replace, scroll not sticking for the cross-page drag, `library.json` counted as artwork) and on real defect N-01, all corrected and rerun.
+Local: vitest 74 passed + 7 todo, cargo test 27 passed, svelte-check/tsc 0 errors, all Chromium e2e suites passed.
+Break syntax: `\pagebreak`/`\column` lines become HTML comment blocks before parsing, so no blank line is needed; code fences stay literal.
+Limitations: see `docs/REMEDIATION-PACKAGE-02.md`. Mocked Chromium tests are not native proof; native evidence is from a CI runner, not Jay's machine. No independent verification or owner acceptance claimed.
+
+## 2026-12-26 — PR 1 conflict with main resolved (owner approved)
+`main` gained b54e96e adding `.github/workflows/windows-build.yml` (add/add conflict). Comparison: main's file is a strict subset of the branch's (the branch adds 44 lines, main adds none that the branch lacks; same triggers incl. `pull_request` to main, same inputs, same packaging). Resolution: merged main into the PR branch (merge commit eb3189b, no force-push, `main` not modified) keeping the branch's workflow, which preserves native validation, the artwork/chapter native check, portable packaging, production safeguards, diagnostics and validation-only feature isolation. Automatic pull_request check run 51893257113 on eb3189b: success, 140 native checks passed, 0 failed. PR not merged; no acceptance claimed.
+
+## 2026-12-26 — RP02-IV-01 (Atlas): restart phase re-seeded settings
+Seeding in the validation build ran on both launches, so the two restart persistence checks proved nothing. Fix in d80c30e and f1f9a9b: `IMPRINT_VALIDATION_SEED` set for phase 1 only; phase 2 asserts it is unset; chapter file SHA-256 compared across the restart; whole-editor scroll compared with every saved line. Run 51895199756 (persistence passed unseeded; my first editor assertion failed) then run 51896512146: 142 passed, 0 failed. Production code unchanged, so the portable build (51890723365, d180cda) stands. PR not merged; no owner acceptance claimed.

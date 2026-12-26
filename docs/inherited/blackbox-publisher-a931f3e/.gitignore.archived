@@ -1,0 +1,26 @@
+# Build and tool caches
+node_modules/
+dist/
+target/
+src-tauri/target/
+.svelte-kit/
+.vite/
+*.log
+.env
+.env.*
+!.env.example
+
+# Local books and proprietary content
+/books/
+/local-books/
+/private/
+/artwork/
+/covers/
+/fonts/
+/exports/
+/output/
+/cache/
+*.pdf
+*.epub
+.DS_Store
+Thumbs.db

@@ -79,6 +79,51 @@ jobs:
             if (Test-Path $argsFile) { Get-Content $argsFile | Add-Content $diag }
             if ($p -and !$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
           }
+      - name: Native artwork, chapter and editing check (real app, real file system, two launches)
+        id: nativeart
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $target = (Resolve-Path (Join-Path $env:RUNNER_TEMP 'imprint-validation-target/release/cindrix-imprint.exe')).Path
+          # A real publication library and shared artwork folder are created on the runner's disk by the validation build itself
+          # (IMPRINT_VALIDATION_ROOT is read only by the cdp-validation feature). The app is launched twice with the same
+          # profile: phase 1 exercises the workflows, phase 2 proves that everything survived a real restart.
+          $root = Join-Path $env:RUNNER_TEMP 'imprint-native-fs'
+          Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $env:IMPRINT_VALIDATION_ROOT = $root
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP "imprint-webview-art-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $env:WEBVIEW2_USER_DATA_FOLDER | Out-Null
+          $diag = Join-Path $env:RUNNER_TEMP 'native-check.artwork-diagnostics.txt'
+          function Invoke-Phase([string]$phase) {
+            $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+            $listener.Start(); $env:IMPRINT_CDP_PORT = [string]$listener.LocalEndpoint.Port; $listener.Stop()
+            $env:IMPRINT_NATIVE_PHASE = $phase
+            if ($phase -eq '1') { $env:IMPRINT_VALIDATION_SEED = '1' } else { Remove-Item Env:IMPRINT_VALIDATION_SEED -ErrorAction SilentlyContinue }
+            $report = Join-Path $env:RUNNER_TEMP "native-check.artwork-$phase.txt"
+            $p = $null
+            try {
+              $p = Start-Process -FilePath $target -PassThru
+              Start-Sleep -Seconds 6
+              $p.Refresh()
+              if ($p.HasExited) { throw "Validation application exited early: $($p.ExitCode)" }
+              node scripts/native-artwork-check.cjs $report
+              $code = $LASTEXITCODE
+              "Phase $phase exit: $code" | Add-Content $diag
+              if ($code -ne 0) { $script:artFailed = "$script:artFailed phase $phase exit $code;" }
+            } finally {
+              if ($p -and !$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+              Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedgewebview2|cindrix-imprint' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+              Start-Sleep -Seconds 3
+            }
+          }
+          $script:artFailed = ''
+          Invoke-Phase '1'
+          Invoke-Phase '2'
+          "Files left on disk:" | Add-Content $diag
+          Get-ChildItem -Recurse $root | Select-Object -ExpandProperty FullName | Add-Content $diag
+          if ($script:artFailed) { throw "Native artwork check failed:$script:artFailed" }
       - name: Compile production portable executable
         if: env.PACKAGE == 'portable'
         shell: pwsh

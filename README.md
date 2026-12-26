@@ -27,7 +27,7 @@ Live preview must not depend on repeatedly generating and reloading complete PDF
 
 ## Status
 
-**Milestone M0 — repository foundation.** The existing Imprint desktop shell and development checks are in place. Migration of Blackbox Publisher functionality is the revised development direction, not a claim of completed integration. Live preview, artwork manipulation and Windows PDF output remain to be verified in Imprint. The application icon is a placeholder, not approved branding.
+**Migration in progress.** The Blackbox Publisher application (`feature/publisher-workspace`, a931f3e) has been imported and rebranded as Imprint; see [docs/inherited/PROVENANCE.md](docs/inherited/PROVENANCE.md) and the [migration register](docs/inherited/MIGRATION-REGISTER.md). Checked on Linux only: build, tests and launch. The paginated HTML live preview is not integrated, PDF export is unavailable until a PDF engine is packaged (the app shows "Engine Offline"), and nothing has been verified on Windows. The application icon is a placeholder, not approved branding.
 
 See the [development register](docs/DEVELOPMENT-REGISTER.md) for recorded implementation evidence. Existing milestone documentation may still reflect the earlier development direction until reconciled during integration.
 
