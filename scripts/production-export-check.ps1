@@ -93,8 +93,8 @@ try {
   Check $true 'the real native Save dialog opens' $dlg.Current.Name
   $edit = Wait-Element {
     $cand = $dlg.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))
-    foreach ($e in $cand) { if ($e.GetCurrentPropertyValue($AE::IsValuePatternAvailableProperty) -and -not $e.Current.IsReadOnly -and ($e.Current.Name -like '*name*' -or $e.Current.AutomationId -eq '1001')) { return $e } }
-    foreach ($e in $cand) { if ($e.GetCurrentPropertyValue($AE::IsValuePatternAvailableProperty) -and -not $e.Current.IsReadOnly) { return $e } }
+    foreach ($e in $cand) { if ($e.GetCurrentPropertyValue($AE::IsValuePatternAvailableProperty) -and -not $e.Current.IsReadOnly -and ($e.Current.AutomationId -eq '1001' -or $e.Current.Name -eq 'File name:')) { return $e } }
+    foreach ($e in $cand) { if ($e.Current.AutomationId -ne 'System.ItemNameDisplay' -and $e.GetCurrentPropertyValue($AE::IsValuePatternAvailableProperty) -and -not $e.Current.IsReadOnly) { return $e } }
   } 15 'file name'
   if (-not $edit) { Dump $dlg 'dialog'; throw 'file name box not found' }
   Log ('file name box: name=' + $edit.Current.Name + ' id=' + $edit.Current.AutomationId)
