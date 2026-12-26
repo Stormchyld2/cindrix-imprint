@@ -21,7 +21,7 @@ export default defineConfig({
   // Vitest otherwise resolves Svelte's server build, which cannot mount.
   resolve: process.env.VITEST ? { conditions: ["browser"] } : undefined,
 
-  build: { rollupOptions: { input: { main: "index.html", preview: "preview-frame.html" } } },
+  build: { rollupOptions: { input: { main: "index.html", preview: "preview-frame.html", export: "export-frame.html" } } },
 
   test: {
     include: ["tests/**/*.test.ts"],

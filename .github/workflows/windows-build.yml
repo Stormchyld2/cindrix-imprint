@@ -124,6 +124,52 @@ jobs:
           "Files left on disk:" | Add-Content $diag
           Get-ChildItem -Recurse $root | Select-Object -ExpandProperty FullName | Add-Content $diag
           if ($script:artFailed) { throw "Native artwork check failed:$script:artFailed" }
+      - name: Native PDF export check (real app, real file system, real PDFs, outbound network blocked)
+        id: nativepdf
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $target = (Resolve-Path (Join-Path $env:RUNNER_TEMP 'imprint-validation-target/release/cindrix-imprint.exe')).Path
+          $root = Join-Path $env:RUNNER_TEMP 'imprint-native-pdf'
+          Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $env:IMPRINT_VALIDATION_ROOT = $root
+          $env:IMPRINT_VALIDATION_SEED = '1'
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP "imprint-webview-pdf-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $env:WEBVIEW2_USER_DATA_FOLDER | Out-Null
+          $diag = Join-Path $env:RUNNER_TEMP 'native-check.pdf-diagnostics.txt'
+          # Offline proof: block outbound traffic for the app and every WebView2 runtime executable while the export runs.
+          $rules = @()
+          try {
+            $programs = @($target) + @(Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application" -Recurse -Filter msedgewebview2.exe -ErrorAction SilentlyContinue | ForEach-Object FullName)
+            $i = 0
+            foreach ($prog in $programs) { $i++; New-NetFirewallRule -DisplayName "imprint-offline-$i" -Direction Outbound -Program $prog -Action Block -Profile Any -ErrorAction Stop | Out-Null; $rules += "imprint-offline-$i" }
+            "Outbound block rules created for $($rules.Count) programs" | Add-Content $diag
+            if ($rules.Count -gt 0) { $env:IMPRINT_OFFLINE_BLOCKED = '1' }
+          } catch { "Could not create firewall rules: $_" | Add-Content $diag }
+          npm install --no-save --no-package-lock playwright-core@1.49.1
+          $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+          $listener.Start(); $env:IMPRINT_CDP_PORT = [string]$listener.LocalEndpoint.Port; $listener.Stop()
+          $report = Join-Path $env:RUNNER_TEMP 'native-check.pdf.txt'
+          $p = $null; $code = 99
+          try {
+            $p = Start-Process -FilePath $target -PassThru
+            Start-Sleep -Seconds 6
+            $p.Refresh()
+            if ($p.HasExited) { throw "Validation application exited early: $($p.ExitCode)" }
+            node scripts/native-pdf-check.cjs $report
+            $code = $LASTEXITCODE
+            "PDF check exit: $code" | Add-Content $diag
+          } finally {
+            if ($p -and !$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedgewebview2|cindrix-imprint' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            foreach ($r in $rules) { Remove-NetFirewallRule -DisplayName $r -ErrorAction SilentlyContinue }
+            $keep = Join-Path $env:RUNNER_TEMP 'native-check.pdf-out'
+            New-Item -ItemType Directory -Force $keep | Out-Null
+            Get-ChildItem (Join-Path $root 'pdf-out') -Filter *.pdf -ErrorAction SilentlyContinue | Where-Object { $_.Length -lt 20MB } | ForEach-Object { Copy-Item $_.FullName $keep; (Get-FileHash $_.FullName -Algorithm SHA256).Hash + '  ' + $_.Name | Add-Content (Join-Path $keep 'SHA256SUMS.txt') }
+          }
+          if ($code -ne 0) { throw "Native PDF check failed: $code" }
       - name: Compile production portable executable
         if: env.PACKAGE == 'portable'
         shell: pwsh
@@ -132,7 +178,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Production compilation failed' }
           $binary = 'src-tauri/target/release/cindrix-imprint.exe'
           $bytes = [IO.File]::ReadAllBytes((Resolve-Path $binary))
-          if ([Text.Encoding]::ASCII.GetString($bytes).Contains('IMPRINT_CDP_PORT')) { throw 'Validation code found in production executable' }
+          $text = [Text.Encoding]::ASCII.GetString($bytes)
+          foreach ($needle in @('IMPRINT_CDP_PORT', 'IMPRINT_VALIDATION_ROOT', 'IMPRINT_VALIDATION_SEED', 'export-dialog.json')) { if ($text.Contains($needle)) { throw "Validation code found in production executable: $needle" } }
       - name: Build installers after validation
         if: env.PACKAGE == 'installer' || env.PACKAGE == 'both'
         shell: pwsh

@@ -20,6 +20,7 @@
   import { tick, untrack } from 'svelte';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import { artworkRefs, mimeFor, toDataUrl, pdfFileName, describeOutcome, type ExportOutcome } from './lib/pdf-export';
   import { listen } from '@tauri-apps/api/event';
   import { detectEol, toEditorText, toDiskText, type Eol } from './lib/persistence';
   type Book = {schemaVersion:number;id:string;title:string;css:string;sections:{path:string;type:string;title?:string|null;columns?:1|2|null;start?:'page'|'continuous'|null}[];layout?:unknown;stylesheet?:unknown};
@@ -769,6 +770,42 @@
   });
   async function closeSaved() { if (await saveAll()) { closeAsk = false; await invoke('exit_app'); } else closeAsk = false; }
   async function closeDiscard() { await invoke('set_unsaved', { unsaved: false }); await invoke('exit_app'); }
+
+  // ---- PDF export -----------------------------------------------------------------------------------------------------
+  // Exports what the preview shows (including unsaved edits) for the whole publication, or for one section. The pages are laid out
+  // by Paged.js in a hidden window and written by the system WebView2; see src-tauri/src/pdf_export.rs.
+  let exporting = $state<{ stage: string; text: string } | null>(null);
+  async function exportPdf(only: number | null = null) {
+    if (exporting) return;
+    const indexes = only === null ? book.sections.map((_, i) => i) : [only];
+    if (!indexes.length || indexes.every(i => !(drafts[i] ?? '').trim())) { say('There is nothing to export yet: the publication has no text.', 'warn'); return; }
+    let stop: (() => void) | undefined;
+    try {
+      const title = only === null ? book.title : `${book.title} - ${book.sections[only]?.title ?? 'section'}`;
+      let chosen: { path: string; existed: boolean } | null;
+      try { chosen = await invoke<{ path: string; existed: boolean } | null>('pdf_export_choose', { suggested: pdfFileName(title), startDir: root || null }); }
+      catch (error) { say(`The save dialog failed: ${error}`, 'error'); return; }
+      if (!chosen) { say('PDF export cancelled; nothing was written.', 'info'); return; }
+      exporting = { stage: 'prepare', text: 'Collecting pictures…' };
+      stop = await listen<{ stage: string; message: string }>('pdf-export-progress', (e) => { if (exporting) exporting = { stage: e.payload.stage, text: e.payload.message }; }).catch(() => undefined);
+      const refs = [...new Set(indexes.flatMap(i => artworkRefs(drafts[i] ?? '')))], urls = new Map<string, string>(), missing: string[] = [];
+      await Promise.all(refs.map(async (ref) => {
+        try {
+          if (!root && SAMPLE_ART[ref]) { urls.set(ref, `data:image/svg+xml;charset=utf-8,${encodeURIComponent(SAMPLE_ART[ref])}`); return; }
+          if (!root) throw new Error('no book folder');
+          urls.set(ref, toDataUrl(await invoke<number[]>('read_artwork', { root, path: ref }), mimeFor(ref)));
+        } catch { missing.push(ref); }
+      }));
+      const resolve = (p: string) => urls.get(rootRelative(p)) ?? '';
+      const body = indexes.map(i => `<section data-doc="${i}" class="${sectionClass(layout, sectionLayouts[i])}">${renderDocument(drafts[i] ?? '', resolve)}</section>`).join('\n');
+      if (exporting) exporting = { stage: 'layout', text: 'Laying out every page…' };
+      const outcome = await invoke<ExportOutcome>('pdf_export_run', { request: { body, css: previewCss(), dest: chosen.path, overwrite: chosen.existed } });
+      if (outcome.cancelled) say('PDF export cancelled; no file was written or changed.', 'info');
+      else say(describeOutcome(outcome, missing) + (only !== null ? ' Page numbers start at 1 for a single section.' : ''), missing.length ? 'warn' : 'ok');
+    } catch (error) { say(`PDF export failed. ${String(error)}`, 'error'); }
+    finally { stop?.(); exporting = null; }
+  }
+  function cancelExport() { if (exporting) { exporting = { stage: 'cancel', text: 'Cancelling…' }; void invoke('pdf_export_cancel'); } }
   async function openPdf(event: Event) {
     const file = (event.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
@@ -895,11 +932,11 @@
   <div class="publish-grid">
     <section><h2>Rendering engine</h2><p>Paged.js: {renderStatus}</p><p class="muted">Open the live preview to initialize and compose the publication.</p><button onclick={()=>{view='workspace';refreshPreview();}}>Render preview</button></section>
     <section><h2>Publication checks</h2><p>Checks the saved book package on disk.</p><button disabled={!root||busy} onclick={validateBook}>Validate book</button></section>
-    <section><h2>PDF output</h2><p>PDF export is unavailable in this development build. Existing PDFs can be opened in the PDF viewer.</p><div class="toolbar"><button class="primary" disabled>Export PDF</button><button disabled>Export section</button></div></section>
+    <section><h2>PDF output</h2><p>Writes the pages exactly as the live preview lays them out (including unsaved edits) to a PDF file. Works offline. Existing PDFs can be opened in the PDF viewer.</p><div class="toolbar"><button class="primary" disabled={!!exporting} onclick={()=>exportPdf()}>Export PDF</button><button disabled={!!exporting||!book.sections.length} title="Exports the section open in the editor on its own; page numbers start at 1" onclick={()=>exportPdf(selected)}>Export current section</button></div></section>
   </div></div></main>
 {/if}
 <div class="workspace-shell" hidden={view!=='workspace'}>
-<div class="workspace-toolbar"><div class="toolbar"><button aria-label="Toggle library" aria-pressed={sidebar} onclick={()=>sidebar=!sidebar}><PanelLeft size={17}/></button><strong>{book.title}</strong><span class="muted">/ Manuscript</span></div><div class="toolbar"><button disabled={saving} title={root?'Save current document (Ctrl+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save current document" onclick={saveCurrent}><Save size={16}/> Save</button><button disabled={saving} title={root?'Save all modified documents (Ctrl+Shift+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save all modified documents" onclick={saveAll}><SaveAll size={16}/> Save All{dirtyDocs.length?` (${dirtyDocs.length})`:''}</button><button title="Save a copy of this document, including unsaved text, to a file you choose" aria-label="Save a draft copy" onclick={downloadDraft}><FileDown size={16}/> Draft</button><button title="Refresh the page preview now (it also updates by itself while you type)" aria-label="Refresh page preview" onclick={refreshPreview}><RefreshCw size={16}/> Render</button><button class="primary" disabled title="PDF export is unavailable in this development build">Export PDF</button><button aria-label="Toggle preview" aria-pressed={preview} onclick={()=>preview=!preview}><PanelRight size={17}/></button></div></div>
+<div class="workspace-toolbar"><div class="toolbar"><button aria-label="Toggle library" aria-pressed={sidebar} onclick={()=>sidebar=!sidebar}><PanelLeft size={17}/></button><strong>{book.title}</strong><span class="muted">/ Manuscript</span></div><div class="toolbar"><button disabled={saving} title={root?'Save current document (Ctrl+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save current document" onclick={saveCurrent}><Save size={16}/> Save</button><button disabled={saving} title={root?'Save all modified documents (Ctrl+Shift+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save all modified documents" onclick={saveAll}><SaveAll size={16}/> Save All{dirtyDocs.length?` (${dirtyDocs.length})`:''}</button><button title="Save a copy of this document, including unsaved text, to a file you choose" aria-label="Save a draft copy" onclick={downloadDraft}><FileDown size={16}/> Draft</button><button disabled={!!exporting} title="Write the publication to a PDF file" aria-label="Export PDF" onclick={()=>exportPdf()}>Export PDF</button><button title="Refresh the page preview now (it also updates by itself while you type)" aria-label="Refresh page preview" onclick={refreshPreview}><RefreshCw size={16}/> Render</button><button class="primary" disabled title="PDF export is unavailable in this development build">Export PDF</button><button aria-label="Toggle preview" aria-pressed={preview} onclick={()=>preview=!preview}><PanelRight size={17}/></button></div></div>
 <div class="workspace">
   {#if sidebar}
     <aside class="library">
@@ -1041,6 +1078,9 @@
 
 </div>
 <div class="app-status {messageKind}" role="status"><span>{renderStatus==='Rendering'?'Rendering…':busy?'Working…':saving?'Saving…':dirty?'Unsaved changes':'Ready'}</span><span class="msg">{message}</span></div>
+{#if exporting}
+  <div class="modal-backdrop" role="presentation"><div class="modal" role="dialog" aria-modal="true" aria-label="Exporting PDF"><h3>Exporting PDF</h3><p role="status" aria-live="polite">{exporting.text}</p><div class="progress" aria-hidden="true"><span></span></div><p class="muted">The manuscript is not changed. You can cancel; no partial file is left behind.</p><div class="toolbar"><button disabled={exporting.stage==="cancel"} onclick={cancelExport}>Cancel export</button></div></div></div>
+{/if}
 {#if aLib}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div class="modal-backdrop" role="presentation" onkeydown={(e)=>{if(e.key==='Escape')aLib=null;}}>
