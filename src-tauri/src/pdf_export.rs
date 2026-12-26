@@ -156,8 +156,7 @@ pub async fn pdf_export_run(app: tauri::AppHandle, state: tauri::State<'_, Expor
 
     // 3. Check the file, then move it into place.
     let bytes = std::fs::metadata(&tmp).map_err(|e| write_hint(&e, "The PDF was not written"))?.len();
-    let head = { use std::io::Read; let mut b = [0u8; 5]; std::fs::File::open(&tmp).and_then(|mut f| f.read_exact(&mut b)).map(|_| b).unwrap_or([0; 5]) };
-    if bytes < 100 || &head != b"%PDF-" { return Err("WebView2 did not produce a valid PDF. Nothing was exported.".into()); }
+    if !looks_like_pdf(&tmp) { return Err("WebView2 did not produce a valid PDF. Nothing was exported.".into()); }
     if state.cancel.load(Ordering::SeqCst) { return Ok(cancelled(&dest)); }
     progress(&app, "finish", "Saving the file…");
     if request.overwrite && dest.exists() {
@@ -173,6 +172,12 @@ pub async fn pdf_export_run(app: tauri::AppHandle, state: tauri::State<'_, Expor
     Ok(ExportOutcome { cancelled: false, path: dest.to_string_lossy().into_owned(), pages: report.pages, bytes, width_in, height_in, layout_ms, write_ms })
 }
 
+/// A finished export must be a real PDF: a PDF header, an end marker and more than a few bytes. A missing, empty or truncated file is an error, never a result.
+fn looks_like_pdf(p: &Path) -> bool {
+    let Ok(data) = std::fs::read(p) else { return false };
+    data.len() > 100 && data.starts_with(b"%PDF-") && data.windows(5).rev().take(2048).any(|w| w == b"%%EOF")
+}
+
 fn cancelled(dest: &Path) -> ExportOutcome { ExportOutcome { cancelled: true, path: dest.to_string_lossy().into_owned(), pages: 0, bytes: 0, width_in: 0.0, height_in: 0.0, layout_ms: 0, write_ms: 0 } }
 
 /// The export window is created with the same WebView2 settings as the main window; in validation builds that includes the
@@ -181,14 +186,21 @@ fn open_export_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, St
     if let Some(old) = app.get_webview_window("export") { let _ = old.close(); }
     #[allow(unused_mut)]
     let mut builder = tauri::WebviewWindowBuilder::new(app, "export", tauri::WebviewUrl::App("export-frame.html".into()))
-        .title("Imprint export").inner_size(1100.0, 900.0).visible(false).focused(false).skip_taskbar(true).resizable(false);
+        .title("Imprint export").inner_size(1100.0, 900.0).position(-20000.0, -20000.0).decorations(false).visible(true).focused(false).skip_taskbar(true).resizable(false);
     #[cfg(all(windows, feature = "cdp-validation"))]
     {
         let profile = std::path::PathBuf::from(std::env::var("WEBVIEW2_USER_DATA_FOLDER").map_err(|e| e.to_string())?);
         let args = std::fs::read_to_string(profile.join("validation-args.txt")).map_err(|e| e.to_string())?;
         builder = builder.additional_browser_args(&args).data_directory(profile);
     }
-    builder.build().map_err(|e| e.to_string())
+    let window = builder.build().map_err(|e| e.to_string())?;
+    // A window nobody can see is treated by the browser as hidden: animation frames stop and timers are throttled, which would stall
+    // the page layout. The window is therefore created (far off screen, not in the taskbar) and its WebView is told it is visible.
+    #[cfg(windows)]
+    {
+        let _ = window.with_webview(|wv| unsafe { let _ = wv.controller().SetIsVisible(true); });
+    }
+    Ok(window)
 }
 
 #[cfg(windows)]
@@ -237,6 +249,19 @@ mod tests {
         assert_eq!(with_pdf_extension(Path::new("a/b")), PathBuf::from("a/b.pdf"));
         assert_eq!(with_pdf_extension(Path::new("a/b.PDF")), PathBuf::from("a/b.PDF"));
         assert_eq!(with_pdf_extension(Path::new("a/b.pdf.txt")), PathBuf::from("a/b.pdf.txt.pdf"));
+    }
+    #[test]
+    fn only_complete_pdfs_are_accepted() {
+        let d = tempfile::tempdir().unwrap();
+        let good = d.path().join("good.pdf"); std::fs::write(&good, [b"%PDF-1.4\n".as_slice(), &[b'x'; 200], b"\n%%EOF\n"].concat()).unwrap();
+        assert!(looks_like_pdf(&good));
+        let truncated = d.path().join("cut.pdf"); std::fs::write(&truncated, [b"%PDF-1.4\n".as_slice(), &[b'x'; 200]].concat()).unwrap();
+        assert!(!looks_like_pdf(&truncated), "no end marker");
+        let empty = d.path().join("empty.pdf"); std::fs::write(&empty, b"").unwrap();
+        assert!(!looks_like_pdf(&empty));
+        let html = d.path().join("page.pdf"); std::fs::write(&html, [b"<html>".as_slice(), &[b' '; 300]].concat()).unwrap();
+        assert!(!looks_like_pdf(&html));
+        assert!(!looks_like_pdf(&d.path().join("missing.pdf")));
     }
     #[test]
     fn hints_name_the_cause() {

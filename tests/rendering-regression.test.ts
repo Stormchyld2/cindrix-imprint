@@ -17,10 +17,12 @@ test("paths are left alone on non-Windows platforms", () => {
   expect(normalPath("\\\\?\\C:\\x", "linux")).toBe("\\\\?\\C:\\x");
 });
 
-test.todo("PENDING renderer: render the sample book from the source tree before packaging (original: 'Test dynamic rendering pipeline')");
-test.todo("PENDING renderer: render the sample book using the assembled portable package (original: 'Assemble portable engine and browser')");
-test.todo("PENDING renderer: render unsaved manuscript drafts and stylesheet from a snapshot, including a draft-only marker (original: 'Portable draft regression marker')");
-test.todo("PENDING renderer: render with extended-length (\\\\?\\) root and work paths on Windows");
-test.todo("PENDING renderer: fail loudly when the renderer exits non-zero or produces no publication.pdf (original: 'Portable rendering failed')");
-test.todo("PENDING renderer: a non-empty PDF is not enough; verify all manuscript text is present exactly once (no loss, no duplication)");
-test.todo("PENDING renderer: verify page layout (page size, margins, no clipped or overset content) and consistency with the preview");
+// PDF export exists since the feature/pdf-export branch. The renderer-dependent checks that are now automated are NOT vitest tests, because
+// they need a real browser and a real PDF writer; they live in scripts/e2e-pdf-export.cjs (Chromium, mocked Tauri) and
+// scripts/native-pdf-check.cjs (the real WebView2 app, run in CI). Mapping: text present exactly once, page size, margins, mirrored margins,
+// breaks, tables, captions, numbering, page count equal to the preview, unsaved drafts, failure and cancel paths -> those two scripts;
+// "fail loudly on a missing or invalid PDF" -> `only_complete_pdfs_are_accepted` in src-tauri/src/pdf_export.rs.
+// Still pending, because they are not automated anywhere:
+test.todo("PENDING: export from the assembled production portable package (the validation hooks are deliberately absent there); owner manual acceptance covers it");
+test.todo("PENDING: export with extended-length (\\\\?\\) book and destination paths on Windows");
+test.todo("PENDING: export of a publication with mixed named page sizes (the exporter reports an error instead of guessing)");

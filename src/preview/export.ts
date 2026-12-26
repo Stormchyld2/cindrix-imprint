@@ -4,6 +4,11 @@ import { installColumnAwareOverflow } from './columns';
 
 // Runs in the hidden export window. It lays out the WHOLE publication with the same Paged.js settings as the live preview,
 // then tells the Rust side how many pages there are and how big a page is; Rust asks WebView2 to write the PDF.
+// This window is never shown to anyone, so the browser may treat it as hidden and stop animation frames and throttle timers. Paged.js
+// waits on both; message-channel callbacks are not throttled, so they stand in for them.
+function immediate(cb: (t: number) => void) { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); cb(performance.now()); }; c.port2.postMessage(0); }
+window.requestAnimationFrame = ((cb: FrameRequestCallback) => { immediate(cb); return 0; }) as typeof window.requestAnimationFrame;
+(window as unknown as { requestIdleCallback: unknown }).requestIdleCallback = (cb: (d: { didTimeout: boolean; timeRemaining: () => number }) => void) => { immediate(() => cb({ didTimeout: false, timeRemaining: () => 50 })); return 0; };
 const out = document.getElementById('out')!;
 const report = (r: object) => invoke('pdf_export_report', { report: r });
 

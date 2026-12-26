@@ -58,6 +58,11 @@ const { png, SIZES, manuscript, CSS, verifyPdf } = require('./lib-pdf-fixture.cj
   await page.waitForFunction(() => /PDF export failed\. Cannot write in C:\/o/.test(document.body.innerText), null, { timeout: 30000 }).then(() => ok(true, 'a write failure is shown with the actionable reason'), () => ok(false, 'a write failure is shown with the actionable reason'));
   await page.evaluate(() => { window.__runError = null; window.__runResult = { cancelled: true, path: '', pages: 0, bytes: 0, widthIn: 0, heightIn: 0, layoutMs: 0, writeMs: 0 }; }); await exp();
   await page.waitForFunction(() => /cancelled; no file was written or changed/.test(document.body.innerText), null, { timeout: 30000 }).then(() => ok(true, 'cancelling during the export says nothing was written'), () => ok(false, 'cancelling during the export says nothing was written'));
+  // unsaved edits are exported (the export shows what the preview shows)
+  await page.evaluate(() => { window.__runError = null; window.__runResult = null; window.__choose = undefined; window.__req = null; });
+  await page.locator('.cm-content:visible').first().click(); await page.keyboard.press('Control+End'); await page.keyboard.insertText('\n\nDRAFTONLY123 unsaved words\n');
+  await exp(); await page.waitForFunction(() => window.__req, null, { timeout: 30000 });
+  ok(/DRAFTONLY123/.test(await page.evaluate(() => window.__req.body)), 'unsaved manuscript edits are part of the exported publication');
   ok(errs.length === 0, 'no page errors', errs.slice(0, 2).join(' | '));
   await b.close(); console.log(fails ? 'SOME FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(2); });
