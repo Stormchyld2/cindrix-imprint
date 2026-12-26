@@ -78,6 +78,10 @@ embeds the `dist/` folder.
 | `tests/` | Automated tests |
 | `docs/` | Design baseline, register, log, roadmap and research |
 
+## External PDF/X conversion
+
+Imprint exports ordinary PDFs; native PDF/X conversion is outside the current release scope. When a print-on-demand provider requires PDF/X-1a, the owner has previously used [Heather Cash's PDF Converter](https://www.heathercash.art/pdf-converter) for external conversion. This is an optional third-party resource, not an integrated dependency. Check the converted document against the printer's current requirements before submission.
+
 ## Documentation
 
 - [AGENTS.md](AGENTS.md): rules for anyone, human or AI, working on this repository
