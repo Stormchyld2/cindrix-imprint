@@ -237,7 +237,8 @@ const png = (w, h, rgb = [70, 130, 180]) => {
         const pageOf = (e) => (e ? [...document.querySelectorAll('.pagedjs_page')].indexOf(e.closest('.pagedjs_page')) : -1);
         const col = tok('COLMARK'), pb = tok('PBMARK'), tail = tok('Beta tail before page break'), content = col?.closest('.pagedjs_page_content');
         const colTop = col && content ? Math.round(col.getBoundingClientRect().top - content.getBoundingClientRect().top) : null;
-        return { colTop, pbAfterTail: pb && tail ? pageOf(pb) - pageOf(tail) : null, tbl: [...document.querySelectorAll('td')].map((t) => t.textContent.trim()).filter((t) => /^TBL\d{3}$/.test(t)), heads: document.querySelectorAll('thead').length, pbFirst: pb ? [...pb.closest('.pagedjs_page_content').querySelectorAll('[data-src]')].find((e) => e.textContent.trim())?.textContent.includes('PBMARK') : null };
+        const colRight = col && content ? col.getBoundingClientRect().left > content.getBoundingClientRect().left + content.getBoundingClientRect().width / 2 - 2 : null;
+        return { colTop, colRight, pbAfterTail: pb && tail ? pageOf(pb) - pageOf(tail) : null, tbl: [...document.querySelectorAll('td')].map((t) => t.textContent.trim()).filter((t) => /^TBL\d{3}$/.test(t)), heads: document.querySelectorAll('thead').length, pbFirst: pb ? [...pb.closest('.pagedjs_page_content').querySelectorAll('[data-src]')].find((e) => e.textContent.trim())?.textContent.includes('PBMARK') : null };
       }),
     });
     const bf = betaFacts();
@@ -260,7 +261,7 @@ const png = (w, h, rgb = [70, 130, 180]) => {
         check(`${label}: ${t} starts on book page ${where[t]} in chapter mode`, has && start === where[t], `chapter mode ${start}, whole book ${where[t]}, ${Date.now() - t1} ms`);
         if (t === 'CHBETA' && wholeBeta) {
           const cb = await bf.fn();
-          check(`${label}: column break, page break and spanning table behave the same in chapter mode`, cb.colTop === wholeBeta.colTop && cb.colTop !== null && cb.colTop < 40 && cb.pbAfterTail >= 1 && wholeBeta.pbAfterTail >= 1 && JSON.stringify(cb.tbl) === JSON.stringify(wholeBeta.tbl) && cb.tbl.length === 80 && cb.heads >= 2 && cb.pbFirst === true, JSON.stringify({ chapter: { ...cb, tbl: cb.tbl.length }, whole: { ...wholeBeta, tbl: wholeBeta.tbl.length } }));
+          check(`${label}: column break, page break and spanning table behave the same in chapter mode`, cb.colTop === wholeBeta.colTop && cb.colTop !== null && cb.colRight === true && wholeBeta.colRight === true && cb.pbAfterTail >= 1 && wholeBeta.pbAfterTail >= 1 && JSON.stringify(cb.tbl) === JSON.stringify(wholeBeta.tbl) && cb.tbl.length === 80 && cb.heads >= 2 && cb.pbFirst === true, JSON.stringify({ chapter: { ...cb, tbl: cb.tbl.length }, whole: { ...wholeBeta, tbl: wholeBeta.tbl.length } }));
         }
         if (t === 'CHALPHA' && img) { const inCh = await fr.evaluate(() => { const i = document.querySelector('figure.imprint-fig img'); return { page: i ? [...document.querySelectorAll('.pagedjs_page')].indexOf(i.closest('.pagedjs_page')) + 1 : null, cap: document.querySelector('figure.imprint-fig figcaption')?.textContent, ok: !!i && i.naturalWidth > 0 }; }); check(`${label}: the captioned picture sits on the same book page in chapter mode`, inCh.ok && inCh.cap === 'Alpha cap' && inCh.page + start - 1 === img, JSON.stringify({ inCh, start, whole: img })); }
       }
