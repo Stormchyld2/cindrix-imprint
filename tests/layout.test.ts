@@ -78,3 +78,17 @@ describe('page geometry', () => {
     expect(css).toContain('size: 148mm 210mm'); expect(css).toContain('margin: 0.5in'); expect(css).toMatch(/--page-content-h: 7\.268in/);
   });
 });
+
+describe('print bleed geometry', () => {
+  const layout = { ...DEFAULT_LAYOUT, pageSize: null, margin: 0.5 } as any;
+  it('grows the page and every margin by the bleed and leaves the text block where it was', () => {
+    const css = geometryCss(layout, { trimW: 6, trimH: 9, inside: 0.75, outside: 0.5, bleed: 0.125 });
+    expect(css).toContain('size: 6.2500in 9.2500in');
+    expect(css).toContain('margin: 0.625in');
+    expect(css).toContain('@page :right { margin-left: 0.875in; margin-right: 0.625in; }');
+    expect(css).toContain('--page-content-h: 8.000in');
+  });
+  it('leaves the geometry untouched without bleed', () => {
+    expect(geometryCss(layout, { trimW: 6, trimH: 9, inside: null, outside: null })).toContain('size: 6in 9in');
+  });
+});

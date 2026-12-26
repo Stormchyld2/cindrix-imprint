@@ -76,6 +76,42 @@ fn xmp(o: &FinishOptions) -> String {
     )
 }
 
+/// Set MediaBox, CropBox, BleedBox and TrimBox on every page. Returns the page list.
+pub fn set_boxes(doc: &mut Document, u: f64, bleed_in: Bleed, first_page_recto: bool) -> Result<Vec<(u32, ObjectId)>, String> {
+    let pages: Vec<(u32, ObjectId)> = doc.get_pages().into_iter().collect();
+    if pages.is_empty() { return Err("The PDF has no pages.".into()); }
+    for (num, id) in &pages {
+        let recto = (*num % 2 == 1) == first_page_recto;
+        let dict = doc.get_object_mut(*id).and_then(|x| x.as_dict_mut()).map_err(|e| e.to_string())?;
+        let m = dict.get(b"MediaBox").and_then(|x| x.as_array()).map_err(|_| "A page has no MediaBox.".to_string())?;
+        let v: Vec<f64> = m.iter().filter_map(|x| x.as_float().ok().map(|f| f as f64)).collect();
+        if v.len() != 4 { return Err("A page has an invalid MediaBox.".into()); }
+        let (x0, y0, x1, y1) = (v[0], v[1], v[2], v[3]);
+        if x1 - x0 <= 2.0 * u || y1 - y0 <= 2.0 * u { return Err("The page is smaller than its bleed.".into()); }
+        let trim = [x0 + u, y0 + u, x1 - u, y1 - u];
+        // Recto pages bind on the left, verso pages on the right.
+        let (left, right) = if recto { (bleed_in.inside, bleed_in.outside) } else { (bleed_in.outside, bleed_in.inside) };
+        for b in [bleed_in.top, bleed_in.bottom, left, right] {
+            if b > u + 1e-6 { return Err("A bleed value is larger than the bleed the pages were rendered with.".into()); }
+        }
+        let bleed = [trim[0] - left, trim[1] - bleed_in.bottom, trim[2] + right, trim[3] + bleed_in.top];
+        dict.set("MediaBox", rect(bleed));
+        dict.set("CropBox", rect(bleed));
+        dict.set("BleedBox", rect(bleed));
+        dict.set("TrimBox", rect(trim));
+    }
+    Ok(pages)
+}
+
+/// Boxes only (general print PDF): no colour change, no output intent, not PDF/X.
+pub fn boxes_only(pdf: &[u8], rendered_bleed: f64, bleed: Bleed, first_page_recto: bool) -> Result<(Vec<u8>, usize), String> {
+    let mut doc = Document::load_mem(pdf).map_err(|e| format!("The PDF could not be read: {e}"))?;
+    let pages = set_boxes(&mut doc, rendered_bleed, bleed, first_page_recto)?;
+    let mut out = Vec::new();
+    doc.save_to(&mut out).map_err(|e| format!("The PDF could not be written: {e}"))?;
+    Ok((out, pages.len()))
+}
+
 /// Set page boxes, version, identification, metadata and the output intent.
 pub fn finish(pdf: &[u8], o: &FinishOptions) -> Result<(Vec<u8>, FinishReport), String> {
     if o.document_id.len() != 32 || !o.document_id.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -86,30 +122,7 @@ pub fn finish(pdf: &[u8], o: &FinishOptions) -> Result<(Vec<u8>, FinishReport), 
     }
     let n = components(o.icc_profile)?;
     let mut doc = Document::load_mem(pdf).map_err(|e| format!("The PDF could not be read: {e}"))?;
-    let pages: Vec<(u32, ObjectId)> = doc.get_pages().into_iter().collect();
-    if pages.is_empty() { return Err("The PDF has no pages.".into()); }
-    let u = o.rendered_bleed;
-
-    for (num, id) in &pages {
-        let recto = (*num % 2 == 1) == o.first_page_recto;
-        let dict = doc.get_object_mut(*id).and_then(|x| x.as_dict_mut()).map_err(|e| e.to_string())?;
-        let m = dict.get(b"MediaBox").and_then(|x| x.as_array()).map_err(|_| "A page has no MediaBox.".to_string())?;
-        let v: Vec<f64> = m.iter().filter_map(|x| x.as_float().ok().map(|f| f as f64)).collect();
-        if v.len() != 4 { return Err("A page has an invalid MediaBox.".into()); }
-        let (x0, y0, x1, y1) = (v[0], v[1], v[2], v[3]);
-        if x1 - x0 <= 2.0 * u || y1 - y0 <= 2.0 * u { return Err("The page is smaller than its bleed.".into()); }
-        let trim = [x0 + u, y0 + u, x1 - u, y1 - u];
-        // Recto pages bind on the left, verso pages on the right.
-        let (left, right) = if recto { (o.bleed.inside, o.bleed.outside) } else { (o.bleed.outside, o.bleed.inside) };
-        for b in [o.bleed.top, o.bleed.bottom, left, right] {
-            if b > u + 1e-6 { return Err("A bleed value is larger than the bleed the pages were rendered with.".into()); }
-        }
-        let bleed = [trim[0] - left, trim[1] - o.bleed.bottom, trim[2] + right, trim[3] + o.bleed.top];
-        dict.set("MediaBox", rect(bleed));
-        dict.set("CropBox", rect(bleed));
-        dict.set("BleedBox", rect(bleed));
-        dict.set("TrimBox", rect(trim));
-    }
+    let pages = set_boxes(&mut doc, o.rendered_bleed, o.bleed, o.first_page_recto)?;
 
     // Output intent with the embedded profile.
     let icc_id = doc.add_object(Stream::new(dictionary! { "N" => n }, o.icc_profile.to_vec()));

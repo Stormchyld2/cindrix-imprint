@@ -27,11 +27,11 @@ pub struct Payload { body: String, css: String }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ExportRequest { body: String, css: String, dest: String, overwrite: bool }
+pub struct ExportRequest { body: String, css: String, dest: String, overwrite: bool, #[serde(default)] print: Option<crate::print_export::PrintRequest> }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ExportOutcome { cancelled: bool, path: String, pages: u32, bytes: u64, width_in: f64, height_in: f64, layout_ms: u64, write_ms: u64 }
+pub struct ExportOutcome { cancelled: bool, path: String, pages: u32, bytes: u64, width_in: f64, height_in: f64, layout_ms: u64, write_ms: u64, #[serde(skip_serializing_if = "Option::is_none")] print: Option<crate::print_export::PrintSummary> }
 
 #[derive(Serialize)]
 pub struct Chosen { pub path: String, pub existed: bool }
@@ -157,6 +157,12 @@ pub async fn pdf_export_run(app: tauri::AppHandle, state: tauri::State<'_, Expor
     // 3. Check the file, then move it into place.
     let bytes = std::fs::metadata(&tmp).map_err(|e| write_hint(&e, "The PDF was not written"))?.len();
     if !looks_like_pdf(&tmp) { return Err("WebView2 did not produce a valid PDF. Nothing was exported.".into()); }
+    let print_summary = match &request.print {
+        Some(pr) => { progress(&app, "finish", "Finishing the print PDF (page boxes, colour)…"); Some(crate::print_export::apply(pr, &tmp)?) }
+        None => None,
+    };
+    let bytes = if print_summary.is_some() { std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(bytes) } else { bytes };
+    if print_summary.is_some() && !looks_like_pdf(&tmp) { return Err("The finished print PDF is not valid. Nothing was exported.".into()); }
     if state.cancel.load(Ordering::SeqCst) { return Ok(cancelled(&dest)); }
     progress(&app, "finish", "Saving the file…");
     if request.overwrite && dest.exists() {
@@ -169,7 +175,7 @@ pub async fn pdf_export_run(app: tauri::AppHandle, state: tauri::State<'_, Expor
             Err(_) => std::fs::rename(&tmp, &dest).map_err(|e| write_hint(&e, &format!("Could not save {}", dest.display())))?,
         }
     }
-    Ok(ExportOutcome { cancelled: false, path: dest.to_string_lossy().into_owned(), pages: report.pages, bytes, width_in, height_in, layout_ms, write_ms })
+    Ok(ExportOutcome { cancelled: false, path: dest.to_string_lossy().into_owned(), pages: report.pages, bytes, width_in, height_in, layout_ms, write_ms, print: print_summary })
 }
 
 /// A finished export must be a real PDF: a PDF header, an end marker and more than a few bytes. A missing, empty or truncated file is an error, never a result.
@@ -178,7 +184,7 @@ fn looks_like_pdf(p: &Path) -> bool {
     data.len() > 100 && data.starts_with(b"%PDF-") && data.windows(5).rev().take(2048).any(|w| w == b"%%EOF")
 }
 
-fn cancelled(dest: &Path) -> ExportOutcome { ExportOutcome { cancelled: true, path: dest.to_string_lossy().into_owned(), pages: 0, bytes: 0, width_in: 0.0, height_in: 0.0, layout_ms: 0, write_ms: 0 } }
+fn cancelled(dest: &Path) -> ExportOutcome { ExportOutcome { cancelled: true, path: dest.to_string_lossy().into_owned(), pages: 0, bytes: 0, width_in: 0.0, height_in: 0.0, layout_ms: 0, write_ms: 0, print: None } }
 
 /// The export window is created with the same WebView2 settings as the main window; in validation builds that includes the
 /// remote-debugging arguments and profile, because WebView2 refuses two windows with different settings in one profile.

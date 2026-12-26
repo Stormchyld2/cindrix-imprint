@@ -13,6 +13,8 @@ let fails = 0; const ok = (c, m, x = '') => { console.log((c ? 'PASS ' : 'FAIL '
         case 'artwork_list': case 'list_artwork': case 'external_changes': return [{ path: 'artwork/fig.png', size: 1000, modified: 1 }];
         case 'read_artwork': return args.path === 'artwork/fig.png' ? art : (() => { throw 'missing'; })();
         case 'update_manifest': window.__patches.push(args.patch); book = { ...book, ...(args.patch.print ? { print: args.patch.print } : {}) }; return { book, manifest: JSON.stringify(book) };
+        case 'pdf_export_choose': return { path: 'C:/out/book.pdf', existed: false };
+        case 'pdf_export_run': window.__run = args.request; return { cancelled: false, path: 'C:/out/book.pdf', pages: 3, bytes: 5000, widthIn: 6.25, heightIn: 9.25, layoutMs: 1, writeMs: 1, print: { standard: args.request.print && args.request.print.standard, boxes: true, outputIntent: false, operatorsConverted: 0, imagesConverted: 0, imagesNotConverted: 0, shadingsConverted: 0, shadingsNotConverted: 0, rgbRemaining: 0, notes: [] } };
         default: return null; } } };
   }, { m, CSS, art });
   await page.goto('http://127.0.0.1:4173/'); await page.getByRole('button', { name: /Open book/ }).first().click();
@@ -38,6 +40,18 @@ let fails = 0; const ok = (c, m, x = '') => { console.log((c ? 'PASS ' : 'FAIL '
   t = await list(); ok(/Passed[^\n]*Inside margin 0\.5 in meets/.test(t), 'correcting the margin updates readiness');
   const patch = await page.evaluate(() => window.__patches.at(-1)); ok(patch.print.profileId === 'kdp-paperback' && patch.print.trimW === 6 && patch.print.inside === 0.5, 'the choices are saved in book.json (print), not in the manuscript');
   ok(/Print readiness:/.test(await page.locator('.print-summary').innerText()), 'a readiness summary is shown');
+  // General print PDF: the request carries the standard, the bleed and per-edge values, and the page grows by the bleed.
+  await sel.selectOption('general-print'); await page.waitForTimeout(200);
+  await page.getByRole('button', { name: /Apply profile/ }).click().catch(() => {}); await page.waitForTimeout(300);
+  for (const [label, v] of [[/Bleed \(in/, '0.125'], [/Trim width/, '6'], [/Trim height/, '9']]) { const f = page.getByLabel(label); await f.fill(v); await f.dispatchEvent('change'); await page.waitForTimeout(250); }
+  const pb = page.getByRole('button', { name: /Export print PDF/ });
+  if (await pb.isEnabled()) {
+    await pb.click(); await page.waitForFunction(() => window.__run, null, { timeout: 30000 }).catch(() => {});
+    const run = await page.evaluate(() => window.__run);
+    ok(!!run && run.print && run.print.standard === 'print' && run.print.renderedBleedIn === 0.125 && run.print.insideIn === 0 && run.print.outsideIn === 0.125, 'print export asks for the print standard with the bleed on the three outer edges only', JSON.stringify(run && run.print));
+    ok(!!run && /size: 6\.2500in 9\.2500in/.test(run.css), 'the pages are laid out at trim size plus bleed');
+    ok(/not PDF\/X/.test(await page.locator('.app-status .msg').innerText()), 'the status says the print PDF is not PDF/X');
+  } else ok(false, 'general print export button is enabled', await page.locator('.print-summary').innerText());
   ok(!errs.length, 'no page errors', errs.join('|'));
   await b.close(); console.log(fails ? 'SOME FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);
 })();

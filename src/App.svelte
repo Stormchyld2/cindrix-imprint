@@ -20,7 +20,7 @@
   import { tick, untrack } from 'svelte';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
-  import { artworkRefs, mimeFor, toDataUrl, pdfFileName, describeOutcome, type ExportOutcome } from './lib/pdf-export';
+  import { artworkRefs, mimeFor, toDataUrl, pdfFileName, describeOutcome, describePrint, type ExportOutcome } from './lib/pdf-export';
   import { buildDocx } from './lib/docx-export';
   import { BUILT_IN_PROFILES, DEFAULT_PRINT, parsePrintSettings, profileById, effectiveProfile, evaluate, readiness, type Finding, type PrintSettings, type PrinterProfile } from './lib/print-profiles';
   import { PAGE_SIZES } from './lib/layout';
@@ -536,7 +536,7 @@
   }
   async function clearSharedFolder() { try { appSettings = await invoke('save_app_settings', { patch: { sharedArtworkDir: null } }); setArtPrefs({ scope: 'book' }); await loadArtwork(); say('Shared Artwork Library cleared. Publications keep their own artwork.', 'ok'); } catch (error) { say(String(error), 'error'); } }
   $effect(() => { void root; imageUrls = {}; loadingImages.clear(); void loadArtwork(); });
-  function previewCss() { return buildPreviewCss(layout, sectionLayouts, stylesheet, baseCss + '\n', printGeom); }
+  function previewCss(bleed = 0) { return buildPreviewCss(layout, sectionLayouts, stylesheet, baseCss + '\n', bleed && printGeom ? { ...printGeom, bleed } : printGeom); }
   function sectionHtml(i: number) { return `<section data-doc="${i}" class="${sectionClass(layout, sectionLayouts[i])}">${renderDocument(drafts[i] ?? '', resolveImage)}</section>`; }
   function bookBody() { return book.sections.map((_, i) => sectionHtml(i)).join('\n'); }
   // ---- chapter-scoped working preview -------------------------------------------------------------------------
@@ -784,8 +784,12 @@
   // by Paged.js in a hidden window and written by the system WebView2; see src-tauri/src/pdf_export.rs.
   let exporting = $state<{ stage: string; text: string; kind?: 'pdf' | 'word' } | null>(null);
   let wordPick = $state<Record<number, boolean>>({}), wordToc = $state(false), wordCancelled = false;
-  async function exportPdf(only: number | null = null) {
+  async function exportPdf(only: number | null = null, printMode = false) {
     if (exporting) return;
+    const std = printMode ? printProfile.standard : 'none';
+    if (printMode && (std === 'x1a' || std === 'none')) { say(std === 'x1a' ? 'PDF/X-1a export is not available in this build (it needs transparency flattening).' : 'The selected profile has no print standard.', 'warn'); return; }
+    if (printMode && std === 'x4' && !print.iccPath) { say('PDF/X-4 needs the printer\'s output profile. Choose the ICC file in the print settings first.', 'warn'); return; }
+    if (printMode && printReady.errors) { say('Print export is blocked until the blocking checks are fixed. A digital PDF can still be exported.', 'warn'); return; }
     const indexes = only === null ? book.sections.map((_, i) => i) : [only];
     if (!indexes.length || indexes.every(i => !(drafts[i] ?? '').trim())) { say('There is nothing to export yet: the publication has no text.', 'warn'); return; }
     let stop: (() => void) | undefined;
@@ -808,9 +812,11 @@
       const resolve = (p: string) => urls.get(rootRelative(p)) ?? '';
       const body = indexes.map(i => `<section data-doc="${i}" class="${sectionClass(layout, sectionLayouts[i])}">${renderDocument(drafts[i] ?? '', resolve)}</section>`).join('\n');
       if (exporting) exporting = { stage: 'layout', text: 'Laying out every page…' };
-      const outcome = await invoke<ExportOutcome>('pdf_export_run', { request: { body, css: previewCss(), dest: chosen.path, overwrite: chosen.existed } });
+      const bleed = printMode ? (printProfile.bleed ?? 0) : 0, edge = bleed, inner = printProfile.bleedGutter ? bleed : 0;
+      const printReq = printMode ? { standard: std === 'x4' ? 'x4' : 'print', renderedBleedIn: bleed, topIn: edge, bottomIn: edge, outsideIn: edge, insideIn: inner, iccPath: print.iccPath, maxInk: printProfile.maxInk, title: book.title, firstPageRecto: true } : null;
+      const outcome = await invoke<ExportOutcome>('pdf_export_run', { request: { body, css: previewCss(bleed), dest: chosen.path, overwrite: chosen.existed, print: printReq } });
       if (outcome.cancelled) say('PDF export cancelled; no file was written or changed.', 'info');
-      else say(describeOutcome(outcome, missing) + (only !== null ? ' Page numbers start at 1 for a single section.' : ''), missing.length ? 'warn' : 'ok');
+      else say(describeOutcome(outcome, missing) + describePrint(outcome.print) + (only !== null ? ' Page numbers start at 1 for a single section.' : ''), missing.length || (outcome.print && std === 'x4') ? 'warn' : 'ok');
     } catch (error) { say(`PDF export failed. ${String(error)}`, 'error'); }
     finally { stop?.(); exporting = null; }
   }
@@ -1021,7 +1027,8 @@
         <div class="print-summary" role="status" aria-live="polite"><strong>Print readiness:</strong> {printReady.errors} blocking, {printReady.warnings} warning{printReady.warnings===1?'':'s'}, {printReady.pending} awaiting the final PDF check, {printReady.unverifiable} not verifiable yet, {printReady.ok} passed.</div>
         <ul class="findings" aria-label="Print readiness checks">{#each printFindings as f (f.id + (f.where ?? '') + f.message)}<li class={'finding ' + f.level}><span class="badge">{({ok:'Passed',warn:'Warning',error:'Blocking',pending:'Awaiting PDF',unverifiable:'Cannot verify'} as const)[f.level]}</span> {f.message}{#if f.fix} <em>{f.fix}</em>{/if}</li>{/each}</ul>
         {#if printProfile.notes.length || printProfile.sources.length}<details><summary>About this profile</summary><ul>{#each printProfile.notes as n}<li>{n}</li>{/each}</ul>{#each printProfile.sources as src}<p class="muted">Source: {src.url} (checked {src.verified}{src.note ? ', ' + src.note : ''})</p>{/each}</details>{/if}
-        <div class="toolbar"><button disabled title={printReady.errors ? 'Blocked: fix the blocking checks above first.' : printProfile.standard==='x1a'||printProfile.standard==='x4' ? 'PDF/X export is not available in this build yet.' : 'Print PDF export is not available in this build yet.'}>Export print PDF (not available yet)</button></div>
+        {#if printProfile.standard==='x4'}<div class="grid2"><label>Output profile (ICC, from your printer)<input readonly aria-label="Output profile path" value={print.iccPath ?? ''} placeholder="No profile chosen"/></label><div class="toolbar"><button onclick={async()=>{ const p=await invoke<string|null>('icc_choose',{startDir:root||null}); if(p) void setPrint({iccPath:p}); }}>Choose output profile…</button>{#if print.iccPath}<button onclick={()=>void setPrint({iccPath:null})}>Clear</button>{/if}</div></div>{/if}
+        <div class="toolbar"><button class="primary" disabled={!!exporting||printReady.errors>0||printProfile.standard==='x1a'||printProfile.standard==='none'||(printProfile.standard==='x4'&&!print.iccPath)} title={printReady.errors ? 'Blocked: fix the blocking checks above first.' : printProfile.standard==='x1a' ? 'PDF/X-1a export is not available in this build (it needs transparency flattening).' : printProfile.standard==='x4'&&!print.iccPath ? 'Choose the printer output profile first.' : printProfile.standard==='x4' ? 'Writes PDF/X-4 structure and CMYK colour; not independently validated.' : 'Writes the PDF with trim and bleed boxes; colours are not changed (not PDF/X).'} onclick={()=>exportPdf(null,true)}>{printProfile.standard==='x4' ? 'Export PDF/X-4 (not independently validated)' : printProfile.standard==='x1a' ? 'PDF/X-1a not available yet' : 'Export print PDF (trim and bleed boxes)'}</button></div>
       {/if}</section>
     <section><h2>Word document (.docx)</h2><p>Writes an editable Microsoft Word file from your Markdown: headings, lists, tables, pictures, breaks, columns, headers, page numbers and styles. Microsoft Word is not needed to create it. Word paginates differently from the preview, and anything that cannot be carried over is listed below.</p>
       <div class="word-pick" role="group" aria-label="Documents to export to Word">{#each book.sections as sec, i (sec.path)}<label><input type="checkbox" checked={wordPick[i] !== false} onchange={(e)=>wordPick={...wordPick,[i]:(e.currentTarget as HTMLInputElement).checked}}/> {docName(i)}</label>{/each}</div>

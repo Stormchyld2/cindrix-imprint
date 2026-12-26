@@ -121,8 +121,10 @@ export interface PrintSettings {
   outside: number | null;
   minPpi: number | null;
   maxInk: number | null;
+  /** Path of the author's output profile (ICC file) for PDF/X-4 and CMYK output. Never bundled with the app. */
+  iccPath: string | null;
 }
-export const DEFAULT_PRINT: PrintSettings = { profileId: 'digital', trimW: null, trimH: null, bleed: null, inside: null, outside: null, minPpi: null, maxInk: null };
+export const DEFAULT_PRINT: PrintSettings = { profileId: 'digital', trimW: null, trimH: null, bleed: null, inside: null, outside: null, minPpi: null, maxInk: null, iccPath: null };
 
 export function profileById(id: string, custom: PrinterProfile[] = []): PrinterProfile {
   return [...BUILT_IN_PROFILES, ...custom].find((p) => p.id === id) ?? BUILT_IN_PROFILES[0];
@@ -133,6 +135,7 @@ export function parsePrintSettings(raw: unknown): PrintSettings {
   return {
     profileId: typeof r.profileId === 'string' && r.profileId.length < 80 ? r.profileId : DEFAULT_PRINT.profileId,
     trimW: num(r.trimW, 2, 20), trimH: num(r.trimH, 2, 30), bleed: num(r.bleed, 0, 1), inside: num(r.inside, 0, 3), outside: num(r.outside, 0, 3), minPpi: num(r.minPpi, 36, 1200), maxInk: num(r.maxInk, 100, 400),
+    iccPath: typeof r.iccPath === 'string' && r.iccPath.length > 0 && r.iccPath.length <= 1024 ? r.iccPath : null,
   };
 }
 /** The profile with the publication's overrides applied; the preset object is not changed. */
