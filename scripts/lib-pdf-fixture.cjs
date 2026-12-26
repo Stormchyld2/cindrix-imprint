@@ -35,7 +35,9 @@ async function verifyPdf(file, { size, label = size, previewPages, total, rows =
   const k = ew / 612, a = [3, 5, 7].filter((n) => n <= doc.numPages).map((n) => minX(items[n - 1])), c = [2, 4, 6].filter((n) => n <= doc.numPages).map((n) => minX(items[n - 1]));
   ok(a.length && c.length && Math.min(...c) - Math.max(...a) > 20 * k, `[${label}] mirrored margins: verso inner margin is wider than recto`, `recto x ${a.map((x) => x.toFixed(0))} verso x ${c.map((x) => x.toFixed(0))}`);
   const find = (re) => { for (let i = 0; i < items.length; i++) { const t = items[i].find((t) => re.test(t.str)); if (t) return { page: i + 1, x: t.transform[4], y: t.transform[5] }; } return null; };
-  const ca = find(/COLA/), cb = find(/COLB/); ok(ca && cb && ca.page === cb.page && cb.x - ca.x > 80 * k, `[${label}] explicit column break moves text to the second column`, JSON.stringify([ca, cb]));
+  const ca = find(/COLA/), cb = find(/COLB/);
+  if (!(ca && cb && ca.page === cb.page && cb.x - ca.x > 80 * k)) console.log(`[${label}] column-break diagnostics, page ${ca && ca.page} and ${cb && cb.page}:`, JSON.stringify([ca && items[ca.page - 1], cb && items[cb.page - 1]].map((its) => its && its.slice(0, 14).map((t) => [t.str.slice(0, 10), Math.round(t.transform[4]), Math.round(t.transform[5])]))));
+  ok(ca && cb && ca.page === cb.page && cb.x - ca.x > 80 * k, `[${label}] explicit column break moves text to the second column`, JSON.stringify([ca, cb]));
   const pb = find(/PGBEFORE/), pa = find(/PGAFTER/); ok(pb && pa && pa.page > pb.page && pa.y > eh - 120, `[${label}] explicit page break starts a new page at the top`, JSON.stringify([pb, pa]));
   ok(/ENDMARK/.test(texts[texts.length - 1]), `[${label}] the last page ends with the last text`);
   const fonts = fs.readFileSync(file).toString('latin1'); ok(/\/FontFile[23]?\b/.test(fonts) || /\/FontFile/.test(fonts), `[${label}] fonts are embedded in the PDF`);

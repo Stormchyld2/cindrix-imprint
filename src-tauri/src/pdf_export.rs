@@ -186,21 +186,14 @@ fn open_export_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, St
     if let Some(old) = app.get_webview_window("export") { let _ = old.close(); }
     #[allow(unused_mut)]
     let mut builder = tauri::WebviewWindowBuilder::new(app, "export", tauri::WebviewUrl::App("export-frame.html".into()))
-        .title("Imprint export").inner_size(1100.0, 900.0).position(-20000.0, -20000.0).decorations(false).visible(true).focused(false).skip_taskbar(true).resizable(false);
+        .title("Imprint export").inner_size(1100.0, 900.0).visible(false).focused(false).skip_taskbar(true).resizable(false);
     #[cfg(all(windows, feature = "cdp-validation"))]
     {
         let profile = std::path::PathBuf::from(std::env::var("WEBVIEW2_USER_DATA_FOLDER").map_err(|e| e.to_string())?);
         let args = std::fs::read_to_string(profile.join("validation-args.txt")).map_err(|e| e.to_string())?;
         builder = builder.additional_browser_args(&args).data_directory(profile);
     }
-    let window = builder.build().map_err(|e| e.to_string())?;
-    // A window nobody can see is treated by the browser as hidden: animation frames stop and timers are throttled, which would stall
-    // the page layout. The window is therefore created (far off screen, not in the taskbar) and its WebView is told it is visible.
-    #[cfg(windows)]
-    {
-        let _ = window.with_webview(|wv| unsafe { let _ = wv.controller().SetIsVisible(true); });
-    }
-    Ok(window)
+    builder.build().map_err(|e| e.to_string())
 }
 
 #[cfg(windows)]

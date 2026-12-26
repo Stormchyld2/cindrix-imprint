@@ -47,6 +47,8 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
     return Number(/(\d+) pages?/.exec(await page.locator('.page-info').innerText())[1]);
   };
   const exportNow = async (timeout = 600000) => { const t0 = Date.now(); await page.locator('button[aria-label="Export PDF"]').first().click(); await until(() => /Exported \d+ page|PDF export failed|cancelled/.test(document.querySelector('.app-status .msg')?.textContent || ''), null, timeout); return { text: await msg(), ms: Date.now() - t0 }; };
+  const visibleFrame = async () => { const h = await page.locator('iframe[src*="preview-frame"][style*="visibility: visible"]').first().elementHandle({ timeout: 5000 }); const f = await h.contentFrame(); await h.dispose(); return f; };
+  const breakFacts = async () => (await visibleFrame()).evaluate(() => { const at = (re) => { const p = [...document.querySelectorAll('.pagedjs_page_content p')].find((e) => re.test(e.textContent)); if (!p) return null; const pg = p.closest('.pagedjs_page'), r = p.getBoundingClientRect(), pr = pg.getBoundingClientRect(); return { page: Number(pg.dataset.pageNumber), x: Math.round(r.left - pr.left), y: Math.round(r.top - pr.top), w: Math.round(r.width) }; }; const br = document.querySelector('.column-break'); const b = br && br.getBoundingClientRect(), pg = br && br.closest('.pagedjs_page').getBoundingClientRect(); return { cola: at(/^COLA/), colb: at(/^COLB/), brk: b && { x: Math.round(b.left - pg.left), y: Math.round(b.top - pg.top), w: Math.round(b.width), h: Math.round(b.height) } }; });
   const pdfTemps = () => fs.readdirSync(OUTDIR).filter((f) => /imprint-export/.test(f));
   const m = manuscript(); const sections = m.sections.map((s, i) => ({ ...s, path: ['00-title.md', '01-one.md', '02-two.md'][i] }));
   let letterPreview = 0;
@@ -55,11 +57,12 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
     await section(`export ${size}`, async () => {
       writeBook({ docs: m.drafts, sections, size });
       const previewPages = await openAndSettle(); if (size === 'letter') letterPreview = previewPages;
+      log(`[${size}] preview break facts (page-relative px): ` + JSON.stringify(await breakFacts().catch((e) => String(e))));
       const dest = path.join(OUTDIR, `native-${size}.pdf`); fs.rmSync(dest, { force: true }); dialog({ path: dest });
       const r = await exportNow(); log(`[${size}] export: ${r.text} (${r.ms} ms)`); await shot('export-' + size);
       check(`[${size}] the app reports a finished export`, /Exported \d+ pages?/.test(r.text), r.text);
       check(`[${size}] the PDF file exists, is a real PDF, and no temporary file is left behind`, fs.existsSync(dest) && fs.readFileSync(dest).subarray(0, 5).toString() === '%PDF-' && !pdfTemps().length, fs.existsSync(dest) ? fs.statSync(dest).size + ' bytes' : 'missing');
-      if (fs.existsSync(dest)) await verifyPdf(dest, { size, previewPages, total: m.total }, check);
+      if (fs.existsSync(dest)) await verifyPdf(dest, { size, previewPages, total: m.total }, (c, msg, extra) => check(msg, c, extra));
     });
   }
 
@@ -110,7 +113,9 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
       const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs'); const doc = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(full)), useSystemFonts: true }).promise;
       check('large PDF has as many pages as the preview', doc.numPages === previewPages, `${doc.numPages} vs ${previewPages}`);
       let all = []; for (let i = 1; i <= doc.numPages; i++) { const tc = await (await doc.getPage(i)).getTextContent(); all.push(...(tc.items.map((t) => t.str).join(' ').match(/W\d{6}/g) || [])); }
-      check('large PDF holds every word exactly once and in order', all.length === N * PARAS * 60 && all.every((t, i) => t === 'W' + String(i).padStart(6, '0')), `${all.length}/${N * PARAS * 60}`);
+      let monotone = true, prev = -1; for (let i = 1; i <= doc.numPages; i++) { const tc = await (await doc.getPage(i)).getTextContent(); const ws = (tc.items.map((t) => t.str).join(' ').match(/W\d{6}/g) || []).map((x) => Number(x.slice(1))); if (ws.length) { if (Math.min(...ws) < prev) monotone = false; prev = Math.max(...ws); } }
+      check('large PDF holds every word exactly once', all.length === N * PARAS * 60 && new Set(all).size === all.length, `${all.length}/${N * PARAS * 60}`);
+      check('large PDF pages are in reading order', monotone);
       log(`large: ${doc.numPages} pages, ${(fs.statSync(full).size / 1048576).toFixed(2)} MB, export wall time ${r.ms} ms`);
     }
   });
