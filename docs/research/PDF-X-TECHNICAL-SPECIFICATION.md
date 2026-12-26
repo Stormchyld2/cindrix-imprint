@@ -55,3 +55,14 @@ The work fits the existing Rust, TypeScript, Tauri and Chromium-print architectu
 4. **Skia output assumptions** (page transparency group, RGB colour, soft masks) must be confirmed on real exports before estimating tightly.
 
 Recommendation: approve PDF/X-4 first (about 3 to 5 weeks), keep PDF/X-1a pending the flattening decision and a validation route. Substantial original development has not started and will not until the owner decides.
+
+## 8. Addendum (2026-12-26): second functional reference and a measured sample
+
+**Ghostscript public documentation (read as a functional reference only; no source read, no code or text reused; Ghostscript is not bundled).** Its high-level device page describes, as behaviour: a selectable PDF/X level (1, 3 or 4); all fonts embedded; the permitted colour spaces differ by level (X-1: grey, CMYK and separation with a grey or CMYK alternate; X-3 adds DeviceN); unsupported colour spaces are converted to a configured target space; transparency content is rendered to a bitmap only when the output is limited to a PDF version below 1.4; page boxes (TrimBox, BleedBox, ArtBox) are generated when missing and can be offset from the media box; creation and modification dates are mandatory; a document identifier is generated when none is given. The page does not state the output-intent rules for PDF/X. Confirms our plan: output intent, conversion to a target colour space, boxes with offsets, dates and identifiers are all required parts of a PDF/X writer.
+
+**Measured sample (Chromium print-to-PDF, same Skia backend as WebView2, run in this sandbox, 2026-12-26).** One page with serif text, a coloured heading, a translucent box, a linear gradient and an inline SVG circle gave: header `%PDF-1.4`; a single `MediaBox` (432 x 648 pt for 6 x 9 in) and no TrimBox, BleedBox or ArtBox; colours written as `DeviceRGB` throughout; translucency as `ExtGState` `/ca` values; the gradient as an axial shading (`ShadingType 2`); an `Info` dictionary but no XMP metadata; **no trailer `ID`**; no output intent. So the post-processor must: raise the version to 1.6, add boxes, add `ID`, XMP and output intent, convert every RGB colour to the target space, and convert shading function colours and RGB images. It need not touch the transparency for PDF/X-4. These observations come from one sample and must be re-checked on the application's real exports (fonts, images, soft masks) before the estimate is final.
+
+**Implementation order agreed with the owner (2026-12-26):** PDF/X-4 in-house first; PDF/X-1a held.
+1. Structure stage (boxes, version, ID, Info dates, XMP identification, output intent from an author-supplied profile) with `lopdf` (MIT).
+2. Colour stage (content-stream operators, shadings, images; Little CMS, MIT).
+3. Preflight analyser and a self-built conformance check (self-verification only; independent validation remains an open blocker).
