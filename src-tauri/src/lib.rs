@@ -3,6 +3,7 @@ mod books;
 mod pdf_export;
 mod docx_export;
 mod pdfx;
+mod pdfx_color;
 mod workspace;
 
 use std::sync::atomic::{AtomicBool, Ordering};
