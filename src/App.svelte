@@ -22,9 +22,11 @@
   import { invoke } from '@tauri-apps/api/core';
   import { artworkRefs, mimeFor, toDataUrl, pdfFileName, describeOutcome, type ExportOutcome } from './lib/pdf-export';
   import { buildDocx } from './lib/docx-export';
+  import { BUILT_IN_PROFILES, DEFAULT_PRINT, parsePrintSettings, profileById, effectiveProfile, evaluate, readiness, type Finding, type PrintSettings, type PrinterProfile } from './lib/print-profiles';
+  import { PAGE_SIZES } from './lib/layout';
   import { listen } from '@tauri-apps/api/event';
   import { detectEol, toEditorText, toDiskText, type Eol } from './lib/persistence';
-  type Book = {schemaVersion:number;id:string;title:string;css:string;sections:{path:string;type:string;title?:string|null;columns?:1|2|null;start?:'page'|'continuous'|null}[];layout?:unknown;stylesheet?:unknown};
+  type Book = {schemaVersion:number;id:string;title:string;css:string;sections:{path:string;type:string;title?:string|null;columns?:1|2|null;start?:'page'|'continuous'|null}[];layout?:unknown;stylesheet?:unknown;print?:unknown};
   type Loaded = {book:Book; drafts:string[]; stylesheet:string; root:string; manifest:string};
   type SaveResult = {path:string;bytes:number};
   type Library = {root:string;books:{id:string;title:string;root:string}[];warnings:string[]};
@@ -33,6 +35,10 @@
   let book = $state<Book>(fixture as Book);
   let appSettings = $state<{libraryRoot?:string|null;stylesheetDir?:string|null;sharedArtworkDir?:string|null;defaultLayout?:unknown}>({});
   let layout = $derived<Layout>(parseLayout(book.layout ?? appSettings.defaultLayout));
+  let print = $derived<PrintSettings>(parsePrintSettings(book.print));
+  let printProfile = $derived<PrinterProfile>(effectiveProfile(profileById(print.profileId), print));
+  /** Trim and side margins chosen for printing; digital distribution leaves the layout exactly as the Layout controls set it. */
+  let printGeom = $derived(print.profileId === 'digital' ? null : { trimW: print.trimW, trimH: print.trimH, inside: print.inside, outside: print.outside });
   let sectionLayouts = $derived<SectionLayout[]>(book.sections.map(s => ({ type: s.type, columns: s.columns ?? undefined, start: s.start ?? undefined })));
   // What the editor holds (always "\n" line endings) and the baseline it is compared with to decide "dirty".
   let originals = $state(rawSample.map(toEditorText));
@@ -171,6 +177,7 @@
     if (!root) { // the bundled sample has no folder: keep the choice in memory only
       const p = patch as { layout?: Layout; sections?: { index: number; columns: 1|2|null; start: string|null }[] };
       if (p.layout) book = { ...book, layout: p.layout };
+      if ((patch as {print?: unknown}).print !== undefined) book = { ...book, print: (patch as {print: unknown}).print };
       if ((patch as {stylesheet?: unknown}).stylesheet !== undefined) book = { ...book, stylesheet: (patch as {stylesheet: unknown}).stylesheet };
       for (const o of p.sections ?? []) book.sections[o.index] = { ...book.sections[o.index], columns: o.columns, start: (o.start === 'default' ? null : o.start) as 'page'|'continuous'|null };
       say(done + ' (sample only; it is not saved).', 'info'); return;
@@ -431,7 +438,7 @@
   let pageInfo = $state('');
   let pageError = $state('');
   let imageUrls = $state<Record<string,string>>({});
-  let artItems = $state<ArtItem[]>([]), sharedItems = $state<ArtItem[]>([]), artNote = $state(''), artPrefs = $state<ArtworkPrefs>({ ...DEFAULT_ARTWORK_PREFS });
+  let artLoaded = $state(false), artItems = $state<ArtItem[]>([]), sharedItems = $state<ArtItem[]>([]), artNote = $state(''), artPrefs = $state<ArtworkPrefs>({ ...DEFAULT_ARTWORK_PREFS });
   let editors = $state<Record<number, SourceEditor | undefined>>({});
   let cssEditor = $state<SourceEditor | undefined>();
   const loadingImages = new Set<string>();
@@ -460,7 +467,7 @@
     if (!root) { artItems = Object.entries(SAMPLE_ART).map(([path, svg]) => toItem({ path, size: svg.length, modified: 0 }, 'book', {})); sharedItems = []; return; }
     try {
       const [list, cats] = await Promise.all([invoke<Info[]>('artwork_list', { root }), invoke<Record<string,string>>('artwork_meta_read', { root }).catch(() => ({}))]);
-      artItems = list.map(i => toItem(i, 'book', cats)); artNote = '';
+      artItems = list.map(i => toItem(i, 'book', cats)); artNote = ''; artLoaded = true;
     } catch (error) { artItems = []; artNote = `The publication's artwork folder could not be read: ${error}`; }
     if (appSettings.sharedArtworkDir) {
       try {
@@ -529,7 +536,7 @@
   }
   async function clearSharedFolder() { try { appSettings = await invoke('save_app_settings', { patch: { sharedArtworkDir: null } }); setArtPrefs({ scope: 'book' }); await loadArtwork(); say('Shared Artwork Library cleared. Publications keep their own artwork.', 'ok'); } catch (error) { say(String(error), 'error'); } }
   $effect(() => { void root; imageUrls = {}; loadingImages.clear(); void loadArtwork(); });
-  function previewCss() { return buildPreviewCss(layout, sectionLayouts, stylesheet, baseCss + '\n'); }
+  function previewCss() { return buildPreviewCss(layout, sectionLayouts, stylesheet, baseCss + '\n', printGeom); }
   function sectionHtml(i: number) { return `<section data-doc="${i}" class="${sectionClass(layout, sectionLayouts[i])}">${renderDocument(drafts[i] ?? '', resolveImage)}</section>`; }
   function bookBody() { return book.sections.map((_, i) => sectionHtml(i)).join('\n'); }
   // ---- chapter-scoped working preview -------------------------------------------------------------------------
@@ -808,6 +815,45 @@
     finally { stop?.(); exporting = null; }
   }
   function cancelExport() { if (exporting) { const word = exporting.kind === 'word'; exporting = { kind: exporting.kind, stage: 'cancel', text: 'Cancelling…' }; if (word) wordCancelled = true; else void invoke('pdf_export_cancel'); } }
+  // ---- print readiness: the selected printer profile is checked while the book is written (final PDF preflight remains separate) ----
+  let printFindings = $state<Finding[]>([]), pendingProfile = $state<string | null>(null);
+  let printReady = $derived(readiness(printFindings));
+  function measureArtwork() {
+    const frame = previewHost?.querySelector('iframe[style*="visibility: visible"]') as HTMLIFrameElement | null, d = frame?.contentDocument;
+    const found = new Map<string, { path: string; widthPx: number; heightPx: number; placedWIn: number; placedHIn: number }>();
+    if (!d) return found;
+    for (const img of d.querySelectorAll<HTMLImageElement>('.pagedjs_page img[data-path]')) {
+      if (!img.naturalWidth || !img.offsetWidth) continue; // layout size, unaffected by zoom
+      const a = { path: rootRelative(img.dataset.path ?? ''), widthPx: img.naturalWidth, heightPx: img.naturalHeight, placedWIn: img.offsetWidth / 96, placedHIn: img.offsetHeight / 96 };
+      const prev = found.get(a.path); if (!prev || a.placedWIn > prev.placedWIn) found.set(a.path, a);
+    }
+    return found;
+  }
+  function printSituation() {
+    const size = layout.pageSize ? PAGE_SIZES[layout.pageSize] : PAGE_SIZES.letter, m = layout.margin ?? 0.75;
+    const known = /Book: (\d+) pages/.exec(bookNote)?.[1] ?? (scopeNote === '' ? /^(\d+) page/.exec(pageInfo)?.[1] : undefined);
+    const measured = measureArtwork(), refs = [...new Set(book.sections.flatMap((_, i) => artworkRefs(drafts[i] ?? '')))];
+    const missing = root && artItems.length >= 0 && artLoaded ? refs.filter(r => !artItems.some(a => a.path === r)) : [];
+    return { pages: known ? Number(known) : null, trimW: print.trimW ?? size.w, trimH: print.trimH ?? size.h, inside: print.inside ?? m, outside: print.outside ?? m, top: m, bottom: layout.margin !== null ? m : 0.85, bleed: printProfile.bleed,
+      artwork: [...measured.values(), ...missing.map(path => ({ path, widthPx: 0, heightPx: 0, placedWIn: 1, placedHIn: 1, missing: true }))], fonts: [], blankPages: [] };
+  }
+  $effect(() => {
+    void pageInfo; void bookNote; void print; void layout; void artItems; void drafts.length;
+    const profile = printProfile;
+    printFindings = untrack(() => evaluate(profile, printSituation()));
+  });
+  /** What a different profile would change in this publication, so the author can confirm before anything is applied. */
+  function profileChanges(next: PrinterProfile): string[] {
+    const out: string[] = [];
+    const size = layout.pageSize ? PAGE_SIZES[layout.pageSize] : PAGE_SIZES.letter, cur = { w: print.trimW ?? size.w, h: print.trimH ?? size.h };
+    if (next.trims.length && !next.trims.some(t => Math.abs(t.w - cur.w) < 0.006 && Math.abs(t.h - cur.h) < 0.006)) out.push(`The current trim size ${cur.w} × ${cur.h} in is not supported by ${next.name}; you will need to choose another, which re-flows every page.`);
+    if (next.bleed !== (printProfile.bleed ?? null)) out.push(`Bleed changes from ${printProfile.bleed ?? 'none'} to ${next.bleed ?? 'none'} in.`);
+    if (next.minGutter !== null && (print.inside ?? layout.margin ?? 0.75) < next.minGutter) out.push(`The inside margin is below ${next.name}'s minimum of ${next.minGutter} in.`);
+    if (next.standard !== printProfile.standard) out.push(`Required output changes to ${({ none: 'a digital PDF', print: 'a print PDF', x1a: 'PDF/X-1a:2001', x4: 'PDF/X-4' } as const)[next.standard]}.`);
+    return out;
+  }
+  function setPrint(change: Partial<PrintSettings>) { return applyManifestPatch({ print: { ...print, ...change } }, 'Print settings saved to book.json'); }
+  const numOrNull = (v: string) => (v.trim() === '' || !isFinite(Number(v)) ? null : Number(v));
   /** Editable Word export: built from the Markdown and the publication settings (not from the rendered pages). Nothing in the manuscript changes. */
   async function exportWord(indexes: number[]) {
     if (exporting) return;
@@ -964,6 +1010,19 @@
     <section><h2>Rendering engine</h2><p>Paged.js: {renderStatus}</p><p class="muted">Open the live preview to initialize and compose the publication.</p><button onclick={()=>{view='workspace';refreshPreview();}}>Render preview</button></section>
     <section><h2>Publication checks</h2><p>Checks the saved book package on disk.</p><button disabled={!root||busy} onclick={validateBook}>Validate book</button></section>
     <section><h2>PDF output</h2><p>Writes the pages exactly as the live preview lays them out (including unsaved edits) to a PDF file. Works offline. Existing PDFs can be opened in the PDF viewer.</p><div class="toolbar"><button class="primary" disabled={!!exporting} onclick={()=>exportPdf()}>Export PDF</button><button disabled={!!exporting||!book.sections.length} title="Exports the section open in the editor on its own; page numbers start at 1" onclick={()=>exportPdf(selected)}>Export current section</button></div></section>
+    <section><h2>Print production</h2><p>Choose the printer or platform this book is for. The book is checked against that printer's published requirements while you write; the final PDF check remains separate. Digital distribution applies no printer rules.</p>
+      <label>Printer profile <select aria-label="Printer profile" value={print.profileId} onchange={(e)=>{ const id=e.currentTarget.value; const next=effectiveProfile(profileById(id), DEFAULT_PRINT); const ch=profileChanges(next); if(ch.length){ pendingProfile=id; } else { void setPrint({profileId:id}); } e.currentTarget.value=print.profileId; }}>{#each BUILT_IN_PROFILES as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</select></label>
+      {#if pendingProfile}{@const next=profileById(pendingProfile)}<div class="banner warn" role="alert"><div><strong>Change to {next.name}?</strong><ul>{#each profileChanges(effectiveProfile(next, DEFAULT_PRINT)) as c}<li>{c}</li>{/each}</ul><p>Your manuscript text is not changed.</p></div><div class="toolbar"><button class="primary" onclick={()=>{const id=pendingProfile!; pendingProfile=null; void setPrint({profileId:id, bleed:null, minPpi:null, maxInk:null});}}>Apply profile</button><button onclick={()=>pendingProfile=null}>Keep current</button></div></div>{/if}
+      {#if print.profileId !== 'digital'}
+        <details open><summary>Publication settings (overrides; the profile itself is not modified)</summary>
+          <div class="grid2"><label>Trim width (in)<input type="number" step="0.01" min="2" max="20" value={print.trimW ?? ''} onchange={(e)=>void setPrint({trimW:numOrNull(e.currentTarget.value)})}/></label><label>Trim height (in)<input type="number" step="0.01" min="2" max="30" value={print.trimH ?? ''} onchange={(e)=>void setPrint({trimH:numOrNull(e.currentTarget.value)})}/></label>
+          <label>Inside margin (in)<input type="number" step="0.025" min="0" max="3" value={print.inside ?? ''} onchange={(e)=>void setPrint({inside:numOrNull(e.currentTarget.value)})}/></label><label>Outside margin (in)<input type="number" step="0.025" min="0" max="3" value={print.outside ?? ''} onchange={(e)=>void setPrint({outside:numOrNull(e.currentTarget.value)})}/></label>
+          <label>Bleed (in, blank = profile)<input type="number" step="0.005" min="0" max="1" value={print.bleed ?? ''} onchange={(e)=>void setPrint({bleed:numOrNull(e.currentTarget.value)})}/></label><label>Minimum artwork ppi (blank = profile)<input type="number" step="1" min="36" max="1200" value={print.minPpi ?? ''} onchange={(e)=>void setPrint({minPpi:numOrNull(e.currentTarget.value)})}/></label></div></details>
+        <div class="print-summary" role="status" aria-live="polite"><strong>Print readiness:</strong> {printReady.errors} blocking, {printReady.warnings} warning{printReady.warnings===1?'':'s'}, {printReady.pending} awaiting the final PDF check, {printReady.unverifiable} not verifiable yet, {printReady.ok} passed.</div>
+        <ul class="findings" aria-label="Print readiness checks">{#each printFindings as f (f.id + (f.where ?? '') + f.message)}<li class={'finding ' + f.level}><span class="badge">{({ok:'Passed',warn:'Warning',error:'Blocking',pending:'Awaiting PDF',unverifiable:'Cannot verify'} as const)[f.level]}</span> {f.message}{#if f.fix} <em>{f.fix}</em>{/if}</li>{/each}</ul>
+        {#if printProfile.notes.length || printProfile.sources.length}<details><summary>About this profile</summary><ul>{#each printProfile.notes as n}<li>{n}</li>{/each}</ul>{#each printProfile.sources as src}<p class="muted">Source: {src.url} (checked {src.verified}{src.note ? ', ' + src.note : ''})</p>{/each}</details>{/if}
+        <div class="toolbar"><button disabled title={printReady.errors ? 'Blocked: fix the blocking checks above first.' : printProfile.standard==='x1a'||printProfile.standard==='x4' ? 'PDF/X export is not available in this build yet.' : 'Print PDF export is not available in this build yet.'}>Export print PDF (not available yet)</button></div>
+      {/if}</section>
     <section><h2>Word document (.docx)</h2><p>Writes an editable Microsoft Word file from your Markdown: headings, lists, tables, pictures, breaks, columns, headers, page numbers and styles. Microsoft Word is not needed to create it. Word paginates differently from the preview, and anything that cannot be carried over is listed below.</p>
       <div class="word-pick" role="group" aria-label="Documents to export to Word">{#each book.sections as sec, i (sec.path)}<label><input type="checkbox" checked={wordPick[i] !== false} onchange={(e)=>wordPick={...wordPick,[i]:(e.currentTarget as HTMLInputElement).checked}}/> {docName(i)}</label>{/each}</div>
       <label><input type="checkbox" bind:checked={wordToc}/> Include an updateable table of contents</label>

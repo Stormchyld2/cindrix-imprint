@@ -3,7 +3,7 @@ use std::{fs, io::Write, path::{Path, PathBuf, Component}, collections::HashSet}
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all="camelCase")]
-struct Book { schema_version: u32, id: String, title: String, css: String, sections: Vec<Section>, #[serde(default)] layout: Option<serde_json::Value>, #[serde(default)] stylesheet: Option<serde_json::Value> }
+struct Book { schema_version: u32, id: String, title: String, css: String, sections: Vec<Section>, #[serde(default)] layout: Option<serde_json::Value>, #[serde(default)] stylesheet: Option<serde_json::Value>, #[serde(default)] print: Option<serde_json::Value> }
 #[derive(Deserialize, Serialize)]
 struct Section { path: String, r#type: String, #[serde(default)] title: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] columns: Option<u8>, #[serde(default, skip_serializing_if = "Option::is_none")] start: Option<String> }
 #[derive(Serialize)]
@@ -224,6 +224,13 @@ pub fn update_manifest_inner(root: &str, expected: &str, patch: &serde_json::Val
         let margin = l["margin"].as_f64();
         if margin.is_some_and(|m| !(0.25..=2.0).contains(&m)) { return Err("Invalid layout".into()); }
         manifest["layout"] = serde_json::json!({"columns":columns,"columnGap":gap,"columnRule":l["columnRule"].as_bool().unwrap_or(false),"chapterStart":start,"pageSize":size,"margin":margin});
+    }
+    if let Some(pr) = patch.get("print") {
+        // Printer profile choice and the publication's own overrides. The preset profiles live in the app; only the id and the overrides are stored here.
+        let id = pr["profileId"].as_str().unwrap_or("digital");
+        if id.is_empty() || id.len() > 80 || !id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') { return Err("Invalid printer profile".into()); }
+        let num = |k: &str, lo: f64, hi: f64| -> Result<Option<f64>, String> { match pr.get(k) { None => Ok(None), Some(v) if v.is_null() => Ok(None), Some(v) => match v.as_f64() { Some(n) if (lo..=hi).contains(&n) => Ok(Some(n)), _ => Err(format!("Invalid print setting: {k}")) } } };
+        manifest["print"] = serde_json::json!({"profileId":id,"trimW":num("trimW",2.0,20.0)?,"trimH":num("trimH",2.0,30.0)?,"bleed":num("bleed",0.0,1.0)?,"inside":num("inside",0.0,3.0)?,"outside":num("outside",0.0,3.0)?,"minPpi":num("minPpi",36.0,1200.0)?,"maxInk":num("maxInk",100.0,400.0)?});
     }
     if let Some(c) = patch.get("stylesheet") {
         if c.is_null() || c.as_str() == Some("default") { manifest["stylesheet"] = serde_json::json!("default"); }

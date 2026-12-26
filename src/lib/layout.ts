@@ -70,15 +70,20 @@ export function hoistBodyColumns(css: string): string {
   return moved.length ? `${out}\n.pagedjs_page_content > div { ${moved.join('; ')}; column-fill: auto; }\n` : out;
 }
 /** Page size and margin chosen in the Layout controls. It goes last so it wins over the stylesheet's own @page rule. */
-export function geometryCss(layout: Layout): string {
+export interface TrimGeometry { trimW: number | null; trimH: number | null; inside: number | null; outside: number | null }
+export function geometryCss(layout: Layout, print?: TrimGeometry | null): string {
   const size = layout.pageSize ? PAGE_SIZES[layout.pageSize] : null;
-  if (!size && layout.margin === null) return '';
+  const trim = print?.trimW && print?.trimH ? { w: print.trimW, h: print.trimH, css: `${print.trimW}in ${print.trimH}in` } : size;
+  const mirrored = print?.inside != null || print?.outside != null;
+  if (!trim && layout.margin === null && !mirrored) return '';
   const m = layout.margin;
-  const contentH = size ? `${(size.h - (m ?? 0.75) * 2).toFixed(3)}in` : '';
-  return `\n/* Imprint page geometry */\n@page { ${size ? `size: ${size.css}; ` : ''}${m !== null ? `margin: ${m}in; ` : ''}}\n${contentH ? `:root { --page-content-h: ${contentH}; }\n` : ''}`;
+  const contentH = trim ? `${(trim.h - (m ?? 0.75) * 2).toFixed(3)}in` : '';
+  // Inside and outside margins come from the printer profile: odd (right-hand) pages have the inside margin on the left, even pages on the right.
+  const sides = mirrored ? `@page :right { margin-left: ${print?.inside ?? m ?? 0.75}in; margin-right: ${print?.outside ?? m ?? 0.75}in; }\n@page :left { margin-left: ${print?.outside ?? m ?? 0.75}in; margin-right: ${print?.inside ?? m ?? 0.75}in; }\n` : '';
+  return `\n/* Imprint page geometry */\n@page { ${trim ? `size: ${trim.css}; ` : ''}${m !== null ? `margin: ${m}in; ` : ''}}\n${sides}${contentH ? `:root { --page-content-h: ${contentH}; }\n` : ''}`;
 }
-export function buildPreviewCss(layout: Layout, sections: SectionLayout[], stylesheet: string, defaults = ''): string {
-  return `${engineCss(layout, sections)}\n${defaults}${hoistBodyColumns(stylesheet)}${geometryCss(layout)}`;
+export function buildPreviewCss(layout: Layout, sections: SectionLayout[], stylesheet: string, defaults = '', print?: TrimGeometry | null): string {
+  return `${engineCss(layout, sections)}\n${defaults}${hoistBodyColumns(stylesheet)}${geometryCss(layout, print)}`;
 }
 
 /** Documents that start on a new page begin a unit; a document that continues the previous one belongs to that unit. Units paginate independently of each other (a unit always starts on a fresh page), so a unit can be laid out alone and its page count added to the others. */

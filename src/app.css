@@ -100,3 +100,7 @@ label.check{display:flex;align-items:center;gap:8px}
 .art-view{padding:16px 20px;height:100%;box-sizing:border-box;display:flex;flex-direction:column}
 
 .progress{height:6px;border-radius:3px;background:var(--border);overflow:hidden}.progress span{display:block;height:100%;width:35%;background:var(--accent,#4682B4);animation:imprint-bar 1.2s ease-in-out infinite alternate}@keyframes imprint-bar{from{margin-left:0}to{margin-left:65%}}
+.findings{list-style:none;margin:8px 0;padding:0;display:grid;gap:4px}.finding{padding:6px 8px;border:1px solid var(--border);border-radius:5px;font-size:13px}
+.finding .badge{display:inline-block;min-width:92px;margin-right:8px;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:600;text-align:center;background:var(--bg-panel)}
+.finding.error{border-color:var(--danger)}.finding.error .badge{color:var(--danger)}.finding.warn{border-color:var(--warn)}.finding.warn .badge{color:var(--warn)}.finding.ok .badge{color:#6fbf8e}.finding.pending .badge,.finding.unverifiable .badge{color:var(--muted,#a1aab5)}
+.print-summary{margin:8px 0;font-size:13px}.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.word-pick{display:grid;gap:2px;margin:6px 0}

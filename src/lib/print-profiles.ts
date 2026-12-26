@@ -173,7 +173,7 @@ export function evaluate(profile: PrinterProfile, s: Situation): Finding[] {
   if (profile.trims.length) {
     const match = profile.trims.find((t) => near(t.w, s.trimW) && near(t.h, s.trimH));
     if (match) add('trim', 'ok', `Trim size ${match.label} is supported by ${profile.name}.`);
-    else add('trim', 'error', `Trim size ${f2(s.trimW)} × ${f2(s.trimH)} in is not one of the sizes ${profile.name} supports.`, 'Choose a supported trim size in Publication setup.');
+    else add('trim', 'error', `Trim size ${f2(s.trimW)} × ${f2(s.trimH)} in is not one of the sizes ${profile.name} supports.`, 'Set a supported trim size under Print production.');
   } else add('trim', 'ok', `Trim size ${f2(s.trimW)} × ${f2(s.trimH)} in (this profile restricts no sizes).`);
   // page count
   if (s.pages === null) add('pages', 'unverifiable', 'Page count is not known until the preview has been laid out.');
