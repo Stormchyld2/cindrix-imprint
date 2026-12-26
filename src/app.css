@@ -98,3 +98,5 @@ label.check{display:flex;align-items:center;gap:8px}
 .artlib-list{width:100%;border-collapse:collapse;font-size:12px}.artlib-list th,.artlib-list td{padding:4px 8px;border-bottom:1px solid var(--border);text-align:left}.artlib-list tr.highlight{background:var(--selected-soft)}
 .artlib-empty{padding:30px;text-align:center}.artlib-hint{margin:0}.file-btn.disabled{opacity:.5;cursor:not-allowed}
 .art-view{padding:16px 20px;height:100%;box-sizing:border-box;display:flex;flex-direction:column}
+
+.progress{height:6px;border-radius:3px;background:var(--border);overflow:hidden}.progress span{display:block;height:100%;width:35%;background:var(--accent,#4682B4);animation:imprint-bar 1.2s ease-in-out infinite alternate}@keyframes imprint-bar{from{margin-left:0}to{margin-left:65%}}

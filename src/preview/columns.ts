@@ -56,7 +56,10 @@ export function columnAwareFirstOverflowingChild(this: PagedLayoutLike, node: El
     for (let i = 0; i < rects.length; i++) {
       const r = rects[i], last = i === rects.length - 1;
       const bottom = Math.floor(r.bottom + (last ? bottomMargin + (node.lastChild === child ? parentBottomPaddingBorder : 0) : 0));
-      if (Math.ceil(r.left) < bLeft || Math.floor(r.right) > bRight || Math.ceil(r.top) < bTop || bottom > bBottom - BOTTOM_SLACK) return child;
+      // Every fragment but the last one ends at the bottom of its column by construction (the block carries on in the next column), so only
+      // the last fragment is checked against the bottom. Checking them all flagged a paragraph that filled column one as overflowing,
+      // and Paged.js then deferred it behind the text that followed it (found by comparing exported PDF pages with the source order).
+      if (Math.ceil(r.left) < bLeft || Math.floor(r.right) > bRight || Math.ceil(r.top) < bTop || (last && bottom > bBottom - BOTTOM_SLACK) || (!last && bottom > bBottom + 2)) return child;
     }
   }
   return result;
