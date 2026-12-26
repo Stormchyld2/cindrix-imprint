@@ -167,9 +167,36 @@ jobs:
             foreach ($r in $rules) { Remove-NetFirewallRule -DisplayName $r -ErrorAction SilentlyContinue }
             $keep = Join-Path $env:RUNNER_TEMP 'native-check.pdf-out'
             New-Item -ItemType Directory -Force $keep | Out-Null
-            Get-ChildItem (Join-Path $root 'pdf-out') -Filter *.pdf -ErrorAction SilentlyContinue | Where-Object { $_.Length -lt 20MB } | ForEach-Object { Copy-Item $_.FullName $keep; (Get-FileHash $_.FullName -Algorithm SHA256).Hash + '  ' + $_.Name | Add-Content (Join-Path $keep 'SHA256SUMS.txt') }
+            Get-ChildItem (Join-Path $root 'pdf-out\*') -Include *.pdf,*.docx -ErrorAction SilentlyContinue | Where-Object { $_.Length -lt 20MB } | ForEach-Object { Copy-Item $_.FullName $keep; (Get-FileHash $_.FullName -Algorithm SHA256).Hash + '  ' + $_.Name | Add-Content (Join-Path $keep 'SHA256SUMS.txt') }
           }
           if ($code -ne 0) { throw "Native PDF check failed: $code" }
+      - name: Word compatibility check (LibreOffice opens the exported .docx files)
+        if: always() && steps.nativepdf.outcome != 'skipped'
+        id: wordcompat
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $report = Join-Path $env:RUNNER_TEMP 'native-check.word.txt'
+          $src = Join-Path $env:RUNNER_TEMP 'imprint-native-pdf/pdf-out'
+          choco install libreoffice-still -y --no-progress 2>&1 | Select-Object -Last 3 | Add-Content $report
+          $soffice = (Get-ChildItem 'C:\Program Files\LibreOffice\program\soffice.exe' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          if (-not $soffice) { throw 'LibreOffice was not installed' }
+          $out = Join-Path $env:RUNNER_TEMP 'word-compat'; New-Item -ItemType Directory -Force $out | Out-Null
+          $fail = 0
+          foreach ($f in @('native-fixture.docx', 'native-large.docx')) {
+            $in = Join-Path $src $f
+            if (-not (Test-Path $in)) { "FAIL $f was not produced by the app" | Add-Content $report; $fail++; continue }
+            $t = Get-Date
+            & $soffice --headless --norestore --convert-to pdf --outdir $out $in 2>&1 | Add-Content $report
+            $pdf = Join-Path $out ([IO.Path]::ChangeExtension($f, 'pdf'))
+            if (-not (Test-Path $pdf)) { "FAIL LibreOffice could not open $f" | Add-Content $report; $fail++; continue }
+            $n = if ($f -eq 'native-large.docx') { '0' } else { '0' }
+            $res = node scripts/docx-compat-check.cjs $pdf $n
+            if ($LASTEXITCODE -eq 0) { "PASS LibreOffice opened $f and every word is present once, in order: $res ($([int]((Get-Date) - $t).TotalSeconds) s)" | Add-Content $report } else { "FAIL $f : $res" | Add-Content $report; $fail++ }
+          }
+          Copy-Item $report (Join-Path $env:RUNNER_TEMP 'native-check.word-compat.txt') -ErrorAction SilentlyContinue
+          if ($fail) { throw "Word compatibility check failed: $fail" }
       - name: Compile production portable executable
         if: env.PACKAGE == 'portable'
         shell: pwsh

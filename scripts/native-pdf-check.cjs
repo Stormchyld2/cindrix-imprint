@@ -139,6 +139,41 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
     }
   });
 
+  await section('Word (.docx) export from the real app', async () => {
+    const { unzipSync, strFromU8 } = require('fflate');
+    const exportWordNow = async (timeout = 900000) => { const t0 = Date.now(); await page.getByRole('button', { name: /Publishing/ }).first().click(); await wait(500); await page.getByRole('button', { name: 'Export selected to Word' }).click(); await until(() => /Exported \d+ documents? to Word|Word export failed|cancelled/.test(document.querySelector('.app-status .msg')?.textContent || ''), null, timeout); return { text: await msg(), ms: Date.now() - t0 }; };
+    const inspect = (file, words) => {
+      const files = unzipSync(new Uint8Array(fs.readFileSync(file))); const doc = strFromU8(files['word/document.xml']);
+      const text = [...doc.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>/g)].map((x) => x[1]).join(' '); const found = text.match(/W\d{6}/g) || [];
+      return { files, doc, text, found, once: new Set(found).size === found.length && (!words || found.length === words) };
+    };
+    // 1. the fixture publication (chapters, columns, table, caption, picture, breaks)
+    writeBook({ docs: m.drafts, sections, size: 'a4' }); await openAndSettle();
+    const small = path.join(OUTDIR, 'native-fixture.docx'); fs.rmSync(small, { force: true }); dialog({ path: small });
+    let r = await exportWordNow(); log(`word fixture: ${r.text} (${r.ms} ms)`);
+    check('Word export reports a finished export', /Exported \d+ documents? to Word/.test(r.text), r.text);
+    check('the .docx exists and no temporary file is left behind', fs.existsSync(small) && !pdfTemps().length, fs.existsSync(small) ? fs.statSync(small).size + ' bytes' : 'missing');
+    if (fs.existsSync(small)) {
+      const x = inspect(small); const total = (m.drafts.join(' ').match(/W\d{6}/g) || []).length;
+      check('Word file is a real package with the main document, styles and numbering', ['[Content_Types].xml', 'word/document.xml', 'word/styles.xml', 'word/numbering.xml'].every((f) => x.files[f]));
+      check('every manuscript word is in the Word text exactly once', x.found.length === total && new Set(x.found).size === total, `${x.found.length}/${total}`);
+      check('Word text keeps the manuscript order', x.found.every((w, i) => i === 0 || w >= x.found[i - 1]));
+      check('Word file has native tables with all 90 rows, a caption, an embedded picture, page and column breaks', (x.doc.match(/<w:tr[ >]/g) || []).length >= 90 && x.text.includes('CAPONE') && Object.keys(x.files).some((f) => /^word\/media\//.test(f)) && /w:type="page"/.test(x.doc) && /w:type="column"/.test(x.doc));
+      check('Word file has the A4 page size and two-column section', /w:w="11906"/.test(x.doc) && /w:num="2"/.test(x.doc));
+    }
+    // 2. an existing file is not replaced without confirmation
+    const before = fs.existsSync(small) ? fs.readFileSync(small) : Buffer.alloc(0); dialog({ path: small }); r = await exportWordNow();
+    check('Word export does not replace an existing file that was not confirmed', fs.readFileSync(small).equals(before) && /failed|appeared/.test(r.text), r.text);
+    dialog({ cancel: true }); r = await exportWordNow(); check('cancelling the Word save dialog writes nothing', /cancelled; nothing was written/.test(r.text), r.text);
+    // 3. a 300 to 350 page publication (about 330 pages in the PDF layout)
+    const N = Number(process.env.WORD_LARGE_CHAPTERS || 110), PARAS = 14; let w = 0; const docs = [], secs = [];
+    for (let c = 0; c < N; c++) { let d = `# Chapter ${c + 1}\n\n`; for (let p = 0; p < PARAS; p++) { d += Array.from({ length: 60 }, () => 'W' + String(w++).padStart(6, '0')).join(' ') + '\n\n'; } docs.push(d); secs.push({ path: `c${String(c + 1).padStart(3, '0')}.md`, title: `Chapter ${c + 1}`, type: 'chapter' }); }
+    writeBook({ docs, sections: secs, size: 'letter' }); await openAndSettle();
+    const big = path.join(OUTDIR, 'native-large.docx'); fs.rmSync(big, { force: true }); dialog({ path: big });
+    r = await exportWordNow(1800000); log(`word large (${N} chapters, ${w} words): ${r.text} (${r.ms} ms)`);
+    check(`a ${N}-chapter publication exports to Word`, /Exported \d+ documents? to Word/.test(r.text) && fs.existsSync(big), r.text);
+    if (fs.existsSync(big)) { const x = inspect(big, w); check('large Word file holds every word exactly once, in order', x.found.length === w && x.once && x.found.every((q, i) => i === 0 || q >= x.found[i - 1]), `${x.found.length}/${w}`); log(`word large file: ${(fs.statSync(big).size / 1048576).toFixed(2)} MB`); }
+  });
   await section('generated PDF opens in the app PDF viewer', async () => {
     await page.reload(); await wait(2500); await page.getByRole('button', { name: /Dashboard/ }).first().click(); await wait(500);
     await page.locator('.book-grid button', { hasText: 'Native Art' }).first().click(); await page.getByRole('button', { name: /Workspace/ }).first().click(); await wait(800);
