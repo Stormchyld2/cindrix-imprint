@@ -31,7 +31,7 @@ Seven `PENDING renderer` tests in `tests/rendering-regression.test.ts` are PDF-p
 One high finding: `pdfjs-dist` 5.7.284 (GHSA-hq66-cqwq-w95j, arbitrary script execution when opening a malicious PDF). It is a **production** dependency (the PDF viewer, which opens only PDFs the user chooses). Fix needs 6.x (major). No upgrade made (no unrelated upgrades); an attempted option-based mitigation does not exist in 5.7's API and was reverted. Owner decision: upgrade the viewer library, or accept the risk until PDF export work.
 
 ## Known limitations
-- `\pagebreak` / `\column` lines need blank lines around them (as in Homebrewery); the Insert menu adds them.
+- `\pagebreak` / `\column` no longer need blank lines around them (Remediation Package 02): the line becomes an HTML comment block that ends a paragraph or list item by itself. The Insert menu still adds blank lines, which is harmless.
 - A `\column` placed while already in the last column of a page does not move to the next page (not fixed).
 - Panel-width and startup restore of `workspace.json` are verified only in mocked Chromium.
 - Draft export and folder pickers are verified only with mocked dialogs.

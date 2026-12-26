@@ -29,7 +29,7 @@ RP01-F matrix; RP01-G long-manuscript performance (page containment, chapter-sco
 | Insert workflow: cursor preserved, selection mode, cancel = no change, focus returns, live render, undo/redo | Implemented, Self-verified (mocked) | e2e-artwork |
 | Lifecycle: remove placement is not delete asset; delete warns with affected documents and moves to `.imprint-trash/` (never purged); replace rewrites usages after confirmation; missing assets are flagged | Implemented, Self-verified (mocked) | e2e-artwork |
 | Settings: shared library folder, gallery prefs saved with workspace state | Implemented, Self-verified (mocked) | e2e-artwork |
-| Artwork Library against the real Windows filesystem on WebView2 | Deferred | No native seed command or harness steps yet (needs a validation-only Rust command). Only mocked evidence exists |
+| Artwork Library against the real Windows filesystem on WebView2 | Self-verified (native, see Remediation Package 02) | The validation build seeds a real library and shared folder; `scripts/native-artwork-check.cjs` drives the workflows and reads the disk |
 | Decision 1: pdfjs-dist upgraded 5.7.284 to 6.2.108 (advisory GHSA-hq66-cqwq-w95j) | Implemented, Self-verified | `npm audit` 0 vulnerabilities, type check, e2e-pdf under the real CSP, native harness "PDF viewer opens and draws a PDF" |
 | Decision 2: `\column` advances to the next column; from column two to column one of the next page; one-column page to the next page; no blank pages | Implemented, Self-verified | native-harness checks (column break, last-column `\column`), e2e-layout one-column check |
 
@@ -47,7 +47,7 @@ Superseded by the performance remediation (owner-approved chapter-scoped renderi
 limits. The 57 s for 113 pages recorded earlier came from browser layout of the growing page list; it is fixed.
 
 ## Limitations
-- `\pagebreak` and `\column` need blank lines around them.
+- (Resolved in Remediation Package 02) `\pagebreak` and `\column` no longer need blank lines; see `docs/REMEDIATION-PACKAGE-02.md`.
 - No native (WebView2) evidence for Table/Block/Picture formatting, drag between pages, or the Artwork Library
   beyond what the CI harness covers.
 - Real Windows manual acceptance and independent verification are still required.
