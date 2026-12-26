@@ -39,3 +39,9 @@ modifications; tests run and what remains unverified.
 ## Manual acceptance remediation (2026-12-25)
 
 Paged.js 0.5.0 (MIT): `src/preview/columns.ts` replaces `Layout.prototype.firstOverflowingChild` at run time with a per-fragment check; the structure follows `src/chunker/layout.js` of pagedjs 0.5.0 (MIT, copyright the Paged.js authors). Homebrewery 3.24.3 (MIT): the `.wide` class name and the idea of `column-span: all` for full-width content; no code copied. No new npm dependencies.
+
+## Word export and print production (2026-12-26)
+
+- `docx` 9.21.0 (MIT, https://github.com/dolanmiu/docx; depends on `fflate` MIT and `nanoid` MIT, both permissive): npm dependency used by `src/lib/docx-export.ts` to write Office Open XML offline. No source is copied; it is used as a library and is listed in the generated npm licence notices of the portable package. Reasons: runs in the existing WebView with no native component, writes real .docx (styles, numbering, tables with spans, images, headers, footers, fields, sections with columns, mirrored margins), no SQL or database dependency. `tests/dependencies.test.ts` passes.
+- Printer requirements in `src/lib/print-profiles.ts` are facts read from each printer's own documentation (URL and verification date stored with each preset). They are data, not copied text. Ghostscript has NOT been adopted: it is AGPL-3.0 or a commercial licence from Artifex, and bundling needs the owner's decision (decision card posted 2026-12-26).
+- LibreOffice is used only on the CI runner, to check that the exported .docx opens in a second word processor. It is not shipped and not a dependency of the application.
