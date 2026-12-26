@@ -33,10 +33,10 @@ The manuscript is never modified. The preview and the export share one publicati
 |---|---|---|
 | Real PDFs for Letter, A4, A5: page count equals the preview, exact page size in points, every word exactly once, pages in reading order, 90-row table complete, caption and embedded picture, book-wide page numbers, running headers, mirrored margins, column break, page break, fonts embedded | `scripts/e2e-pdf-export.cjs` (Chromium prints; mocked Tauri) | passes |
 | Same assertions on the real app, real WebView2, real Windows file system | `scripts/native-pdf-check.cjs` in CI | see the evidence section of the Register |
-| Save dialog cancel, destination exists (not confirmed / confirmed), folder missing, read-only file, file locked by another program, cancel during export, no temporary files | native script | see Register |
-| 22-chapter book: page count equals the preview, all words, cancellation, wall time | native script | see Register |
-| Outbound network blocked for the app and WebView2 during export; no external request recorded | native script + firewall rules | see Register |
-| The exported PDF opens in the built-in PDF viewer | native script | see Register |
+| Save dialog cancel, destination exists (not confirmed / confirmed), folder missing, read-only file, file locked by another program, cancel during export, no temporary files | native script | PASSED, native run 51911160789 (dbab501) |
+| 22-chapter book: page count equals the preview, all words, cancellation, wall time | native script | PASSED, native run 51911160789 (dbab501) |
+| Outbound network blocked for the app and WebView2 during export; no external request recorded | native script + firewall rules | PASSED, native run 51911160789 (dbab501) |
+| The exported PDF opens in the built-in PDF viewer | native script | PASSED, native run 51911160789 (dbab501) |
 | Non-PDF output is rejected | `only_complete_pdfs_are_accepted` (Rust unit test) | passes |
 
 Validation instrumentation (`export-dialog.json`, `IMPRINT_VALIDATION_*`, remote debugging) exists only with the `cdp-validation` Cargo feature; the
