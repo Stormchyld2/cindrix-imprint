@@ -97,13 +97,13 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
   });
 
   await section('large publication: performance, cancellation, completeness', async () => {
-    const N = Number(process.env.PDF_LARGE_CHAPTERS || 22), PARAS = 14; let w = 0; const docs = [], secs = [];
+    const N = Number(process.env.PDF_LARGE_CHAPTERS || 60), PARAS = 14; let w = 0; const docs = [], secs = [];
     for (let c = 0; c < N; c++) { let d = `# Chapter ${c + 1}\n\n`; for (let p = 0; p < PARAS; p++) { d += Array.from({ length: 60 }, () => 'W' + String(w++).padStart(6, '0')).join(' ') + '\n\n'; } docs.push(d); secs.push({ path: `c${String(c + 1).padStart(2, '0')}.md`, type: 'chapter', title: `Chapter ${c + 1}` }); }
     writeBook({ docs, sections: secs, size: 'letter' }); const t0 = Date.now(); const previewPages = await openAndSettle(); log(`large: preview of ${previewPages} pages in ${Date.now() - t0} ms (reload + open + whole-book render)`);
     // cancellation during layout
     const dest = path.join(OUTDIR, 'large-cancelled.pdf'); dialog({ path: dest }); await page.locator('button[aria-label="Export PDF"]').first().click(); await until(() => !!document.querySelector('[aria-label="Exporting PDF"]'), null, 20000);
     check('a progress dialog with a Cancel button is shown while exporting', await page.getByRole('button', { name: 'Cancel export' }).count() === 1); await shot('export-progress');
-    await wait(1200); await page.getByRole('button', { name: 'Cancel export' }).click();
+    await wait(500); await page.getByRole('button', { name: 'Cancel export' }).click({ timeout: 15000 });
     await until(() => /cancelled; no file was written or changed|PDF export failed/.test(document.querySelector('.app-status .msg')?.textContent || ''), null, 120000);
     check('cancelling a running export leaves no PDF and no temporary file', !fs.existsSync(dest) && !pdfTemps().length && /cancelled/.test(await msg()), await msg());
     // the full export

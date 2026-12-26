@@ -9,7 +9,7 @@ function manuscript() {
   let w = 0; const take = (n) => { const s = words(w, n); w += n; return s; };
   const title = `# Export Test Book\n\nTITLEPAGE ${take(30)}\n`;
   const ch1 = `# Chapter One\n\n${take(400)}\n\n${take(400)}\n\n![fig](artwork/fig.png){width=50 align=center caption="Figure caption CAPONE"}\n\n${take(300)}\n\n| Row | Value |\n|---|---|\n${Array.from({ length: 90 }, (_, i) => `| ROW${String(i).padStart(3, '0')} | v${i} |`).join('\n')}\n\n${take(300)}\n`;
-  const ch2 = `# Chapter Two\n\nCOLA ${take(60)}\n\\column\nCOLB ${take(60)}\n\n${take(200)}\n\nPGBEFORE ${take(40)}\n\\pagebreak\nPGAFTER ${take(40)}\n\n${take(900)}\n\nENDMARK\n`;
+  const ch2 = `# Chapter Two\n\nCOLA ${take(10)}\n\\column\nCOLB ${take(10)}\n\n${take(200)}\n\nPGBEFORE ${take(40)}\n\\pagebreak\nPGAFTER ${take(40)}\n\n${take(900)}\n\nENDMARK\n`;
   return { drafts: [title, ch1, ch2], sections: [{ path: 't.md', type: 'title', title: 'Title' }, { path: 'c1.md', type: 'chapter', title: 'Chapter One' }, { path: 'c2.md', type: 'chapter', title: 'Chapter Two' }], total: w };
 }
 const CSS = `@page { margin: 0.75in; @bottom-center { content: counter(page); } @top-center { content: string(chap); } }\n@page :left { margin-left: 1in; margin-right: 0.5in; }\n@page :right { margin-left: 0.5in; margin-right: 1in; }\nh1 { string-set: chap content(text); }\nbody { font-family: Georgia, serif; font-size: 11pt; }\ntable { width: 100%; border-collapse: collapse; } td, th { border: 1px solid #888; padding: 2px 4px; }\n`;
