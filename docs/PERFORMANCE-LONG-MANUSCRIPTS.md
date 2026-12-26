@@ -27,8 +27,12 @@ Chapters that start on a new page paginate independently of each other. So:
   chapter's page numbers are labelled provisional. Nothing approximate is presented as final.
 - Whole book remains available ("Preview: Whole book"), is the only mode for short books, and is what a final
   complete-publication pass means.
-- **Fallbacks to whole book**: one unit only; or the stylesheet uses `@page :first/:left/:right/:blank/:nth()`
-  (their result depends on the position in the book).
+- **Mirrored margins** (`@page :left/:right`) are supported: a unit that starts on an even page is laid out with the two
+  rules swapped, and counts are cached per start-page parity (a chapter can paginate differently on a left page). Verified
+  with asymmetric left/right page margins (`MIRROR=1 node scripts/e2e-scope.cjs`); the same test fails when the swap is
+  disabled (38 vs 39 pages).
+- **Fallbacks to whole book** (the status line says why): one unit only; or the stylesheet uses `@page :first`,
+  `:blank` or `:nth()` (their result depends on the position in the book).
 - Switching chapter re-renders that chapter (page counts are cached; the pages themselves are not kept).
 
 ## Measurements (Chromium, mocked Tauri; `scripts/perf-scope.cjs`, 30 chapters, 270 pages, 82,800 words)

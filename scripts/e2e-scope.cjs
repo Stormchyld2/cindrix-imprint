@@ -1,6 +1,6 @@
 // Chapter-scoped working preview vs whole-book rendering (Chromium, mocked Tauri). Not native proof.
 const { chromium } = require('playwright');
-const N = Number(process.env.CHAPTERS || 12), PARAS = Number(process.env.PARAS || 14);
+const N = Number(process.env.CHAPTERS || 12), PARAS = Number(process.env.PARAS || (process.env.MIRROR ? 9 : 14));
 let fails = 0; const ok = (c, m, x = '') => { console.log((c ? 'PASS ' : 'FAIL ') + m + (x ? ' ' + x : '')); if (!c) fails++; };
 (async () => {
   const b = await chromium.launch(); const page = await b.newPage({ viewport: { width: 1700, height: 1000 } });
@@ -8,10 +8,10 @@ let fails = 0; const ok = (c, m, x = '') => { console.log((c ? 'PASS ' : 'FAIL '
   let w = 0; const drafts = [];
   for (let c = 0; c < N; c++) { let d = `# Chapter ${c + 1} CH${c + 1}\n\n`; for (let p = 0; p < PARAS; p++) { let para = ''; for (let i = 0; i < 60; i++) para += 'W' + String(w++).padStart(6, '0') + ' '; d += para.trim() + '\n\n'; if (p === 5) d += '| A | B |\n|---|---|\n' + Array.from({ length: 30 }, (_, r) => `| r${c}-${r} | x |`).join('\n') + '\n\n'; } drafts.push(d); }
   const sections = drafts.map((_, i) => ({ path: `c${i + 1}.md`, type: 'chapter', title: `Chapter ${i + 1}` }));
-  await page.addInitScript(({ drafts, sections }) => {
+  await page.addInitScript(({ drafts, sections, MIRROR }) => {
     const book = { schemaVersion: 1, id: 't', title: 'T', css: 'book.css', layout: { columns: 2, columnGap: '0.3in', columnRule: false, chapterStart: 'page' }, sections };
-    window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (cmd) => { switch (cmd) { case 'open_book': return { book, drafts, stylesheet: '', root: '/b', manifest: '{}' }; case 'artwork_list': case 'list_artwork': case 'external_changes': return []; default: return null; } } };
-  }, { drafts, sections });
+    window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (cmd) => { switch (cmd) { case 'open_book': return { book, drafts, stylesheet: MIRROR, root: '/b', manifest: '{}' }; case 'artwork_list': case 'list_artwork': case 'external_changes': return []; default: return null; } } };
+  }, { drafts, sections, MIRROR: process.env.MIRROR ? '@page { size: letter; margin: 0.75in; @bottom-center { content: counter(page); } } @page :left { margin-top: 0.3in; margin-bottom: 0.3in } @page :right { margin-top: 2in; margin-bottom: 2in }' : '' });
   await page.goto('http://127.0.0.1:4173/'); await page.getByRole('button', { name: /Open book/ }).first().click();
   const info = () => page.textContent('.page-info');
   const pagesOf = async () => Number(/(\d+) pages?/.exec(await info())[1]);

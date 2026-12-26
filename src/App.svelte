@@ -12,7 +12,7 @@
   import { renderDocument } from './lib/markdown-render';
   import { parseAttrs, updateImageInLine, locateImage, setImageAlt, setImagePath, IMAGE_RE, type ImageAttrs } from './lib/image-attrs';
   import { DEFAULT_STYLESHEET } from './lib/default-stylesheet';
-  import { parseLayout, sectionClass, buildPreviewCss, chapterUnits, scopeBlocker, cacheKey, type Layout, type SectionLayout } from './lib/layout';
+  import { parseLayout, sectionClass, buildPreviewCss, chapterUnits, scopeBlocker, cacheKey, swapSides, type Layout, type SectionLayout } from './lib/layout';
   import { insertImage, moveImage, removeImage, imageMarkdown, blockEnd } from './lib/image-edit';
   import { PreviewScheduler, type ClickInfo, type PageAction, type Sel, type PreviewStatus } from './lib/preview-client';
   import { sanitizeBookState, sanitizeWorkspace, sanitizeArtworkPrefs, DEFAULT_ARTWORK_PREFS, type ArtworkPrefs, type ViewState, type BookState, type WorkspaceState } from './lib/workspace-state';
@@ -534,12 +534,13 @@
   // A document that starts on a new page begins a "unit"; units paginate independently, so one unit can be laid out alone and
   // the page numbers of the others are added up. Page counts are cached per unit (key = stylesheet + geometry + the unit's text),
   // so an edit invalidates only its own unit and later units are renumbered by arithmetic. Anything else (stylesheet,
-  // page size, margins, column settings) changes the key of every unit. `@page :first/:left/:right` rules depend on the position
-  // in the book, so a stylesheet that uses them is always rendered as a whole book.
+  // page size, margins, column settings) changes the key of every unit. `@page :first/:blank/:nth()` rules depend on the position
+  // in the book, so a stylesheet that uses them is always rendered as a whole book. Mirrored `:left`/`:right` margins are supported: a chapter that
+  // starts on an even page is laid out with the two rules swapped, and page counts are cached per start-page parity.
   const CHAPTER_AUTO_CHARS = 150_000;
   let scopeMode = $state<'auto' | 'book' | 'chapter'>('auto');
   const unitPages = new Map<string, number>();
-  let unitTick = $state(0), bookNote = $state(''), scopeNote = $state('');
+  let unitTick = $state(0), bookNote = $state(''), scopeNote = $state(''), scopeWhy = $state('');
   let measureTimer: number | undefined;
   function unitKeyOf(u: number[], css: string) { return cacheKey(css + '\u0001' + u.map(i => sectionClass(layout, sectionLayouts[i]) + '\u0002' + (drafts[i] ?? '')).join('\u0000')); }
   function scopePlan() {
@@ -549,9 +550,14 @@
     const on = wants && !blocker && units.length > 1;
     return { units, css, blocker, wants, on, active: on ? Math.max(0, units.findIndex(u => u.includes(selected))) : -1 };
   }
+  // A unit is cached per start-page parity, because mirrored (:left/:right) page rules make odd and even start pages paginate differently.
+  const parityKey = (base: string, start: number) => `${base}|${start % 2}`;
   function startPageOf(units: number[][], css: string, active: number) {
     void unitTick; let start = 1, exact = true;
-    for (let k = 0; k < active; k++) { const n = unitPages.get(unitKeyOf(units[k], css)); if (n === undefined) exact = false; else start += n; }
+    for (let k = 0; k < active; k++) {
+      const base = unitKeyOf(units[k], css), n = unitPages.get(parityKey(base, start));
+      if (n === undefined) { exact = false; start += unitPages.get(parityKey(base, start + 1)) ?? 0; } else start += n;
+    }
     return { start, exact };
   }
   $effect(() => {
@@ -567,16 +573,17 @@
     if (!previewHost || view !== 'workspace' || !preview || previewMode !== 'pages') return;
     void imageUrls; void session;
     const plan = scopePlan();
-    if (!plan.on) { pendingUnit = null; scopeNote = ''; scheduler?.request(bookBody(), plan.css); return; }
+    if (!plan.on) { pendingUnit = null; scopeNote = ''; scopeWhy = plan.wants ? (plan.blocker ? ` · whole book: ${plan.blocker}, so pages cannot be laid out one chapter at a time` : ' · whole book: only one chapter') : ''; scheduler?.request(bookBody(), plan.css); return; }
+    scopeWhy = '';
     const unit = plan.units[plan.active], { start, exact } = startPageOf(plan.units, plan.css, plan.active);
-    pendingUnit = { key: unitKeyOf(unit, plan.css), start, exact, count: plan.units.length, active: plan.active };
+    pendingUnit = { key: parityKey(unitKeyOf(unit, plan.css), start), start, exact, count: plan.units.length, active: plan.active };
     const reset = start > 1 ? `\nsection[data-doc="${unit[0]}"]{counter-reset:page ${start}}` : '';
-    scheduler?.request(unit.map(sectionHtml).join('\n'), plan.css + reset);
+    scheduler?.request(unit.map(sectionHtml).join('\n'), (start % 2 === 0 ? swapSides(plan.css) : plan.css) + reset);
   });
   let pendingUnit: { key: string; start: number; exact: boolean; count: number; active: number } | null = null;
   function recordScope(pages: number) {
     const u = pendingUnit; if (!u) { scopeNote = ''; return; }
-    unitPages.set(u.key, pages);
+    if (u.exact) unitPages.set(u.key, pages);
     scopeNote = ` · chapter ${u.active + 1} of ${u.count}, pages ${u.start}–${u.start + pages - 1}${u.exact ? '' : ' (numbers provisional until the book is measured)'}`;
   }
   // Book pass: counts the pages of every unit that has no cached count, in a hidden frame, after edits settle.
@@ -586,16 +593,16 @@
     clearTimeout(measureTimer);
     if (!plan.on) { bookNote = ''; return; }
     const sched = scheduler;
-    const keys = plan.units.map(u => unitKeyOf(u, plan.css));
     measureTimer = window.setTimeout(async () => {
-      const todo = plan.units.map((u, k) => ({ key: keys[k], u })).filter(x => !unitPages.has(x.key));
-      const total = () => keys.reduce((n, k) => n + (unitPages.get(k) ?? 0), 0);
-      if (!todo.length) { bookNote = `Book: ${total()} pages, every chapter measured`; unitTick++; return; }
-      let done = 0; bookNote = `Book: measuring 0 of ${todo.length} chapters…`;
-      const ok = await sched.measure(todo.map(x => ({ key: x.key, body: x.u.map(sectionHtml).join('\n') })), plan.css, (key, pages) => { unitPages.set(key, pages); bookNote = `Book: measuring ${++done} of ${todo.length} chapters…`; });
+      const bases = plan.units.map(u => unitKeyOf(u, plan.css));
+      const chain = () => { let start = 1, exact = true; for (const b of bases) { const n = unitPages.get(parityKey(b, start)); if (n === undefined) { exact = false; break; } start += n; } return { total: start - 1, exact }; };
+      if (chain().exact) { bookNote = `Book: ${chain().total} pages, every chapter measured`; unitTick++; return; }
+      const missing = bases.filter((_, i) => i >= 0).length; let done = 0; bookNote = `Book: measuring chapters…`;
+      const known: Record<string, number> = Object.fromEntries(unitPages);
+      const ok = await sched.measure(plan.units.map((u, i) => ({ key: bases[i], body: u.map(sectionHtml).join('\n') })), plan.css, known, (key, pages) => { unitPages.set(key, pages); bookNote = `Book: measured ${++done} of ${missing} chapters…`; });
       if (!ok) { bookNote = 'Book measurement did not finish (outdated)'; return; }
-      for (const k of [...unitPages.keys()]) if (!keys.includes(k)) unitPages.delete(k);
-      bookNote = `Book: ${total()} pages, every chapter measured`; unitTick++;
+      for (const k of [...unitPages.keys()]) if (!bases.includes(k.split('|')[0])) unitPages.delete(k);
+      const c = chain(); bookNote = c.exact ? `Book: ${c.total} pages, every chapter measured` : 'Book measurement incomplete (outdated)'; unitTick++;
     }, todoDelay);
   });
   const todoDelay = 1500;
@@ -1021,7 +1028,7 @@
         {/if}
         {#if pageError}<div class="banner error" role="alert"><TriangleAlert size={14}/> <span>The page preview could not be rendered: {pageError}</span> <button onclick={refreshPreview}>Try again</button></div>{/if}
         <div class="page-host" bind:this={previewHost}></div>
-        <div class="page-info" role="status"><span>{pageInfo ? pageInfo + scopeNote + (bookNote ? ' · ' + bookNote : '') : 'Pages update as you type. PDF export is not available in this development build.'}</span>
+        <div class="page-info" role="status"><span>{pageInfo ? pageInfo + scopeNote + scopeWhy + (bookNote ? ' · ' + bookNote : '') : 'Pages update as you type. PDF export is not available in this development build.'}</span>
           <label class="scope" title="Long books are previewed one chapter at a time; page numbers are continuous across the book."> Preview <select bind:value={scopeMode} aria-label="Preview scope"><option value="auto">Auto</option><option value="book">Whole book</option><option value="chapter">Active chapter</option></select></label></div>
       {:else if pdfData}
         {#key pdfData}<PdfViewer data={pdfData}/>{/key}

@@ -1,6 +1,7 @@
 import { Previewer } from 'pagedjs';
 import './frame.css';
 import { installColumnAwareOverflow } from './columns';
+import { swapSides } from '../lib/layout';
 
 // Runs inside the preview iframe. The pages are derived from the Markdown; this file only reports what the user did
 // (click, resize, move, drop, delete) to the app, which edits the Markdown. It never edits the pages as a document.
@@ -235,13 +236,18 @@ window.addEventListener('message', async (e) => {
   if (m.type === 'zoom') { zoomMode = m.zoom; fit(); drawHandles(); }
   else if (m.type === 'render') post({ job: JOB, type: 'done', ...(await render(m.body, m.css, m.anchor, m.selection).catch((err) => ({ error: String(err) }))) });
   else if (m.type === 'measure') {
-    // Lays out each unit alone, only to count its pages; nothing is kept on screen.
-    const pages: number[] = [];
+    // Lays out each unit alone, only to count its pages; nothing is kept on screen. Units are walked in book order so each
+    // knows its start page: an even start page swaps the :left/:right page rules. Counts the app already has are reused.
+    const pages: number[] = []; let start = 1;
     for (let i = 0; i < m.units.length; i++) {
-      const r = await render(m.units[i].body, m.css, null, null).catch((err) => ({ error: String(err) })) as { pages?: number; error?: string };
-      if (r.error) { post({ job: JOB, type: 'measured', error: r.error, pages }); return; }
-      pages.push(r.pages ?? 0); post({ job: JOB, type: 'unit', index: i, key: m.units[i].key, pages: r.pages });
-      document.querySelectorAll('style[data-pagedjs-inserted-styles]').forEach((el) => el.remove());
+      const key = `${m.units[i].key}|${start % 2}`; let n: number | undefined = m.known?.[key];
+      if (n === undefined) {
+        const r = await render(m.units[i].body, start % 2 === 0 ? swapSides(m.css) : m.css, null, null).catch((err) => ({ error: String(err) })) as { pages?: number; error?: string };
+        if (r.error) { post({ job: JOB, type: 'measured', error: r.error, pages }); return; }
+        n = r.pages ?? 0; post({ job: JOB, type: 'unit', index: i, key, pages: n });
+        document.querySelectorAll('style[data-pagedjs-inserted-styles]').forEach((el) => el.remove());
+      }
+      pages.push(n); start += n;
     }
     out.innerHTML = '';
     post({ job: JOB, type: 'measured', pages });

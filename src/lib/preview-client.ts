@@ -59,9 +59,9 @@ class FrameJob {
   }
   render(body: string, css: string, anchor: Pos | null, selection: Sel | null) { return this.call<RenderInfo>('render', { body, css, anchor, selection }, 'done'); }
   onUnit: (index: number, key: string, pages: number) => void = () => {};
-  measure(units: { key: string; body: string }[], css: string) {
+  measure(units: { key: string; body: string }[], css: string, known: Record<string, number>) {
     this.waiting.set('unit', (m) => this.onUnit(m.index, m.key, m.pages));
-    return this.call<{ pages: number[]; error?: string }>('measure', { units, css }, 'measured');
+    return this.call<{ pages: number[]; error?: string }>('measure', { units, css, known }, 'measured');
   }
   getAnchor() { return this.call<{ pos: Pos | null; selection: Sel | null }>('getAnchor', {}, 'anchor'); }
   async reveal(pos: Pos) { return (await this.call<{ ok: boolean }>('reveal', { pos }, 'revealed')).ok; }
@@ -115,12 +115,12 @@ export class PreviewScheduler {
   }
   private measuring: FrameJob | null = null;
   /** Counts the pages of each unit in a hidden frame, one at a time, reporting each as it finishes. A newer call cancels the one running. */
-  async measure(units: { key: string; body: string }[], css: string, onUnit: (key: string, pages: number) => void): Promise<boolean> {
+  async measure(units: { key: string; body: string }[], css: string, known: Record<string, number>, onUnit: (key: string, pages: number) => void): Promise<boolean> {
     this.measuring?.destroy(); this.measuring = null;
     if (this.disposed || !units.length || !this.host.isConnected) return false;
     const job = new FrameJob(this.host, () => {}, () => {}, this.url, () => {});
     this.measuring = job; job.onUnit = (_i, key, pages) => onUnit(key, pages);
-    try { const r = await job.measure(units, css); return !r.error && !job.destroyed; } catch { return false; }
+    try { const r = await job.measure(units, css, known); return !r.error && !job.destroyed; } catch { return false; }
     finally { if (this.measuring === job) this.measuring = null; job.destroy(); }
   }
   /** Drops the pages on screen (another book is opening) so old content never shows under new text. */

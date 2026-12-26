@@ -87,9 +87,13 @@ export function chapterUnits(layout: Layout, sections: SectionLayout[]): number[
   sections.forEach((s, i) => { if (i === 0 || effectiveStart(layout, s) === 'page') units.push([i]); else units[units.length - 1].push(i); });
   return units;
 }
+/** Mirrored margins (`:left`/`:right`) are handled by swapping the sides when a unit starts on an even page. */
+export function swapSides(css: string): string {
+  return css.replace(/(@page\s*[\w-]*\s*):(left|right)\b/gi, (_m, head: string, side: string) => `${head}:${side.toLowerCase() === 'left' ? 'right' : 'left'}`);
+}
 /** Page rules whose result depends on the page's position in the whole book. A unit laid out alone would style them wrongly, so the whole book is rendered instead. */
 export function scopeBlocker(css: string): string | null {
-  const m = /@page\s*[\w-]*\s*:(first|left|right|blank|nth\([^)]*\))/i.exec(css);
+  const m = /@page\s*[\w-]*\s*:(first|blank|nth\([^)]*\))/i.exec(css);
   return m ? `the stylesheet uses @page :${m[1]}` : null;
 }
 /** Small, stable key for cache lookups (not a security hash). */
