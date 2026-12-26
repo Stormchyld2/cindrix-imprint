@@ -91,8 +91,13 @@ try {
     $d } 60 'save dialog'
   if (-not $dlg) { Dump $win 'no save dialog'; throw 'native Save dialog did not appear' }
   Check $true 'the real native Save dialog opens' $dlg.Current.Name
-  $edit = Wait-Element { $dlg.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1001'))) } 15 'file name'
+  $edit = Wait-Element {
+    $cand = $dlg.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))
+    foreach ($e in $cand) { if ($e.GetCurrentPropertyValue($AE::IsValuePatternAvailableProperty) -and -not $e.Current.IsReadOnly -and ($e.Current.Name -like '*name*' -or $e.Current.AutomationId -eq '1001')) { return $e } }
+    foreach ($e in $cand) { if ($e.GetCurrentPropertyValue($AE::IsValuePatternAvailableProperty) -and -not $e.Current.IsReadOnly) { return $e } }
+  } 15 'file name'
   if (-not $edit) { Dump $dlg 'dialog'; throw 'file name box not found' }
+  Log ('file name box: name=' + $edit.Current.Name + ' id=' + $edit.Current.AutomationId)
   $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($dest)
   $save = $dlg.FindFirst($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1')))
   if (-not $save) { Dump $dlg 'dialog'; throw 'Save button not found' }
