@@ -52,6 +52,8 @@ export function columnAwareFirstOverflowingChild(this: PagedLayoutLike, node: El
     } else bottomMargin = parentBottomMargin;
     if (skipRange) continue;
     const rects = fragmentRects(child);
+    const holder = (node.nodeType === 1 ? (node as Element) : node.parentElement)?.closest('.pagedjs_page_content > div') as HTMLElement | null | undefined;
+    const twoCols = !!holder && getComputedStyle(holder).columnCount === '2';
     if (!rects.length || !(rects.reduce((sum, r) => sum + r.height, 0) + bottomMargin)) continue;
     for (let i = 0; i < rects.length; i++) {
       const r = rects[i], last = i === rects.length - 1;
@@ -59,7 +61,13 @@ export function columnAwareFirstOverflowingChild(this: PagedLayoutLike, node: El
       // Every fragment but the last one ends at the bottom of its column by construction (the block carries on in the next column), so only
       // the last fragment is checked against the bottom. Checking them all flagged a paragraph that filled column one as overflowing,
       // and Paged.js then deferred it behind the text that followed it (found by comparing exported PDF pages with the source order).
-      if (Math.ceil(r.left) < bLeft || Math.floor(r.right) > bRight || Math.ceil(r.top) < bTop || (last && bottom > bBottom - BOTTOM_SLACK) || (!last && bottom > bBottom + 2)) return child;
+      // The few pixels of slack exist for a block pushed against the bottom of the LAST column. A block that ends just above the bottom of
+      // column one is not at risk (the next block simply starts column two), and flagging it made Paged.js defer a different, later block
+      // behind text that followed it (reproduced at several font sizes by comparing page word order).
+      const inFirstOfTwo = twoCols && Math.ceil(r.left) < bLeft + (bRight - bLeft) / 2 - 2;
+      const slack = last && !inFirstOfTwo ? BOTTOM_SLACK : 0;
+      const shown = inFirstOfTwo && last ? Math.floor(r.bottom) : bottom;
+      if (Math.ceil(r.left) < bLeft || Math.floor(r.right) > bRight || Math.ceil(r.top) < bTop || shown > bBottom - slack + (last ? 0 : 2)) return child;
     }
   }
   return result;
