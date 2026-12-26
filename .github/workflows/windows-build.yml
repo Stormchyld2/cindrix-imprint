@@ -8,7 +8,7 @@ on:
       package:
         description: 'Package to build'
         type: choice
-        options: [validation, portable, installer, both]
+        options: [validation, portable, installer, both, productioncheck]
         default: validation
   pull_request:
     branches: [main]
@@ -29,18 +29,24 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
       - name: Validate Svelte and TypeScript
+        if: env.PACKAGE != 'productioncheck'
         run: npm run check
       - name: Run frontend regression tests
+        if: env.PACKAGE != 'productioncheck'
         run: npm test
       - name: Verify inherited source integrity
+        if: env.PACKAGE != 'productioncheck'
         run: npm run verify:migration
       - name: Run Rust backend tests
+        if: env.PACKAGE != 'productioncheck'
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Compile native validation executable
+        if: env.PACKAGE != 'productioncheck'
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/imprint-validation-target
         run: npx tauri build --config src-tauri/tauri.validation.conf.json --features cdp-validation --no-bundle -- --locked
       - name: Launch check and native preview check (real app, real WebView2)
+        if: env.PACKAGE != 'productioncheck'
         id: native
         shell: pwsh
         run: |
@@ -80,6 +86,7 @@ jobs:
             if ($p -and !$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
           }
       - name: Native artwork, chapter and editing check (real app, real file system, two launches)
+        if: env.PACKAGE != 'productioncheck'
         id: nativeart
         shell: pwsh
         run: |
@@ -125,6 +132,7 @@ jobs:
           Get-ChildItem -Recurse $root | Select-Object -ExpandProperty FullName | Add-Content $diag
           if ($script:artFailed) { throw "Native artwork check failed:$script:artFailed" }
       - name: Native PDF export check (real app, real file system, real PDFs, outbound network blocked)
+        if: env.PACKAGE != 'productioncheck'
         id: nativepdf
         shell: pwsh
         run: |
@@ -171,7 +179,7 @@ jobs:
           }
           if ($code -ne 0) { throw "Native PDF check failed: $code" }
       - name: Word compatibility check (LibreOffice opens the exported .docx files)
-        if: always() && steps.nativepdf.outcome != 'skipped'
+        if: always() && steps.nativepdf.outcome != 'skipped' && env.PACKAGE != 'productioncheck'
         id: wordcompat
         shell: pwsh
         continue-on-error: true
@@ -199,7 +207,7 @@ jobs:
           Copy-Item $report (Join-Path $env:RUNNER_TEMP 'native-check.word-compat.txt') -ErrorAction SilentlyContinue
           if ($fail) { throw "Word compatibility check failed: $fail" }
       - name: Compile production portable executable
-        if: env.PACKAGE == 'portable'
+        if: env.PACKAGE == 'portable' || env.PACKAGE == 'productioncheck'
         shell: pwsh
         run: |
           npx tauri build --no-bundle -- --locked
@@ -209,7 +217,7 @@ jobs:
           $text = [Text.Encoding]::ASCII.GetString($bytes)
           foreach ($needle in @('IMPRINT_CDP_PORT', 'IMPRINT_VALIDATION_ROOT', 'IMPRINT_VALIDATION_SEED', 'export-dialog.json')) { if ($text.Contains($needle)) { throw "Validation code found in production executable: $needle" } }
       - name: Production export check (assembled production executable, real Save dialog via UI Automation)
-        if: env.PACKAGE == 'portable'
+        if: env.PACKAGE == 'portable' || env.PACKAGE == 'productioncheck'
         id: productionexport
         shell: pwsh
         continue-on-error: true
@@ -220,6 +228,14 @@ jobs:
           Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
           $report = Join-Path $env:RUNNER_TEMP 'native-check.production.txt'
           $src = Join-Path $env:RUNNER_TEMP 'imprint-native-pdf/library'
+          if (-not (Test-Path $src)) {
+            # Quick mode: no validation build ran, so write a small publication by hand (the same files the app creates).
+            $src = Join-Path $env:RUNNER_TEMP 'imprint-minimal-library'; $b = Join-Path $src 'native-art'
+            New-Item -ItemType Directory -Force (Join-Path $b 'manuscript'), (Join-Path $b 'artwork') | Out-Null
+            '{"schemaVersion":1,"id":"native-art","title":"Native Art","css":"book.css","sections":[{"path":"manuscript/01-one.md","type":"chapter","title":"One"}]}' | Set-Content (Join-Path $b 'book.json')
+            '@page { size: letter; margin: 0.75in }' | Set-Content (Join-Path $b 'book.css')
+            "# Chapter heading`n`nProduction export verifies that these particular sentences arrive inside the finished document, exactly as written by the author.`n`nAnother paragraph supplies additional distinctive vocabulary: lanterns, harbours, cartographers and weathered manuscripts." | Set-Content (Join-Path $b 'manuscript/01-one.md')
+          }
           pwsh -File scripts/production-export-check.ps1 -Exe $exe -LibrarySource $src -Work $work -Report $report
           $code = $LASTEXITCODE
           $pdf = Join-Path $work 'production-export.pdf'

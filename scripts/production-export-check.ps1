@@ -28,8 +28,29 @@ function Find-ByName($root, [string]$like, $type) {
   foreach ($e in $all) { $c = $e.Current; if ($c.Name -like $like -and (($null -eq $type -and $e.GetCurrentPropertyValue($AE::IsInvokePatternAvailableProperty)) -or ($null -ne $type -and $c.ControlType -eq $type))) { return $e } }
   return $null
 }
+function Get-WebRoot($win, $handle) {
+  foreach ($kv in [Hwnds]::Children($handle)) { if ($kv.Value -eq 'Chrome_RenderWidgetHostHWND') {
+    [void][Hwnds]::SendMessage($kv.Key, 0x3D, [IntPtr]::Zero, [IntPtr]-4)   # WM_GETOBJECT / OBJID_CLIENT: tells Chromium an assistive technology is present
+    [void][Hwnds]::SendMessage($kv.Key, 0x3D, [IntPtr]::Zero, [IntPtr]-25)  # UiaRootObjectId
+    return $AE::FromHandle($kv.Key) } }
+  return $null
+}
 function Press($el) { try { $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { $el.SetFocus(); [System.Windows.Forms.SendKeys]::SendWait(' ') } }
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class Hwnds {
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, EnumProc cb, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  public static List<KeyValuePair<IntPtr, string>> Children(IntPtr parent) {
+    var r = new List<KeyValuePair<IntPtr, string>>();
+    EnumChildWindows(parent, (h, l) => { var sb = new StringBuilder(256); GetClassName(h, sb, 256); r.Add(new KeyValuePair<IntPtr, string>(h, sb.ToString())); return true; }, IntPtr.Zero);
+    return r;
+  }
+}
+'@
 
 # Production profile: seeded library remembered through the real settings file, nothing else.
 $cfg = Join-Path $env:APPDATA 'com.cindrixgames.imprint'
@@ -50,6 +71,9 @@ try {
   Check ($null -ne $win) 'production app shows its main window'
   if (-not $win) { throw 'no window' }
   Start-Sleep -Seconds 8
+  Log ('child windows: ' + (([Hwnds]::Children($p.MainWindowHandle) | ForEach-Object { $_.Value }) -join ', '))
+  $web = Wait-Element { $r = Get-WebRoot $win $p.MainWindowHandle; if ($r -and $r.FindAll($TS::Descendants, [System.Windows.Automation.Condition]::TrueCondition).Count -gt 0) { $r } } 60 'web content'
+  if ($web) { Log 'web content accessibility tree found'; $win = $web } else { Log 'web content accessibility tree NOT found' }
   $bookBtn = Wait-Element { Find-ByName $win '*Native Art*' $null } 90 'book'
   if (-not $bookBtn) { Dump $win 'library not found'; throw 'seeded book not listed' }
   Check $true 'production app lists the seeded book from the remembered library'
