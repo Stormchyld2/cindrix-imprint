@@ -180,6 +180,27 @@ jobs:
           $bytes = [IO.File]::ReadAllBytes((Resolve-Path $binary))
           $text = [Text.Encoding]::ASCII.GetString($bytes)
           foreach ($needle in @('IMPRINT_CDP_PORT', 'IMPRINT_VALIDATION_ROOT', 'IMPRINT_VALIDATION_SEED', 'export-dialog.json')) { if ($text.Contains($needle)) { throw "Validation code found in production executable: $needle" } }
+      - name: Production export check (assembled production executable, real Save dialog via UI Automation)
+        if: env.PACKAGE == 'portable'
+        id: productionexport
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'src-tauri/target/release/cindrix-imprint.exe').Path
+          $work = Join-Path $env:RUNNER_TEMP 'imprint-production-export'
+          Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+          $report = Join-Path $env:RUNNER_TEMP 'native-check.production.txt'
+          $src = Join-Path $env:RUNNER_TEMP 'imprint-native-pdf/library'
+          pwsh -File scripts/production-export-check.ps1 -Exe $exe -LibrarySource $src -Work $work -Report $report
+          $code = $LASTEXITCODE
+          $pdf = Join-Path $work 'production-export.pdf'
+          if ($code -eq 0 -and (Test-Path $pdf)) {
+            node scripts/pdf-text-check.cjs $pdf (Join-Path $work 'library/native-art') 2>&1 | Tee-Object -FilePath $report -Append
+            if ($LASTEXITCODE -ne 0) { $code = 1; 'FAIL production PDF content check' | Add-Content $report } else { 'PASS production PDF holds the manuscript words and embedded fonts' | Add-Content $report }
+            Copy-Item $pdf (Join-Path $env:RUNNER_TEMP 'native-check.production-export.pdf') -ErrorAction SilentlyContinue
+          }
+          if ($code -ne 0) { throw "Production export check failed: $code" }
       - name: Build installers after validation
         if: env.PACKAGE == 'installer' || env.PACKAGE == 'both'
         shell: pwsh
@@ -213,7 +234,7 @@ jobs:
           Copy-Item out/notices "$dir/licenses" -Recurse
           Copy-Item docs/inherited/blackbox-publisher-a931f3e/docs/THIRD-PARTY-LICENSES.md "$dir/licenses/INHERITED-THIRD-PARTY-LICENSES.md"
           Copy-Item docs/third-party/* "$dir/licenses/"
-          @("Cindrix Imprint portable build", "DEVELOPMENT BUILD: live preview included; PDF export unavailable. Extract the downloaded artifact once, then run cindrix-imprint.exe.", "Commit: $env:GITHUB_SHA", "Built: $((Get-Date).ToUniversalTime().ToString('o'))", "Package option: $env:PACKAGE") | Set-Content "$dir/BUILD-INFO.txt"
+          @("Cindrix Imprint portable build", "Live preview and PDF export included (Windows, WebView2). Extract the downloaded artifact once, then run cindrix-imprint.exe.", "Commit: $env:GITHUB_SHA", "Built: $((Get-Date).ToUniversalTime().ToString('o'))", "Package option: $env:PACKAGE") | Set-Content "$dir/BUILD-INFO.txt"
       - name: Collect installers
         if: env.PACKAGE == 'installer' || env.PACKAGE == 'both'
         shell: pwsh

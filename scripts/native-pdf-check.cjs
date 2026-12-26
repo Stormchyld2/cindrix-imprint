@@ -79,6 +79,14 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
     // 3. destination folder does not exist
     dialog({ path: path.join(OUTDIR, 'no-such-folder', 'x.pdf') }); await page.reload(); await openAndSettle(); r = await exportNow();
     check('a missing destination folder gives an actionable error and writes nothing', /failed/.test(r.text) && /does not exist/.test(r.text) && !fs.existsSync(path.join(OUTDIR, 'no-such-folder')), r.text);
+    // 3b. extended-length destination: a folder path well past 260 characters, written with the \\?\ prefix
+    {
+      let long = OUTDIR; while (long.length < 300) long = path.join(long, 'extended-length-folder-' + String(long.length).padStart(4, '0'));
+      const ext = '\\\\?\\' + long; fs.mkdirSync(ext, { recursive: true });
+      const extDest = ext + '\\long-path.pdf'; dialog({ path: extDest }); await page.reload(); await openAndSettle(); r = await exportNow();
+      const ok = fs.existsSync(extDest) && fs.readFileSync(extDest).subarray(0, 5).toString() === '%PDF-' && fs.readdirSync(ext).every((f) => !/imprint-export/.test(f));
+      check('an extended-length (\\\\?\\, more than 300 characters) destination exports a complete PDF', /Exported \d+ page/.test(r.text) && ok, `${long.length} chars; ${r.text}`);
+    }
     // 4. the destination is read-only: replacing fails, the original stays
     fs.chmodSync(dest, 0o444); dialog({ path: dest, confirmedOverwrite: true }); await page.reload(); await openAndSettle(); r = await exportNow();
     check('a read-only destination is reported and the existing file is untouched', /failed/.test(r.text) && fs.readFileSync(dest).equals(good) && !pdfTemps().length, r.text);

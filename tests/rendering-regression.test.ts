@@ -22,7 +22,7 @@ test("paths are left alone on non-Windows platforms", () => {
 // scripts/native-pdf-check.cjs (the real WebView2 app, run in CI). Mapping: text present exactly once, page size, margins, mirrored margins,
 // breaks, tables, captions, numbering, page count equal to the preview, unsaved drafts, failure and cancel paths -> those two scripts;
 // "fail loudly on a missing or invalid PDF" -> `only_complete_pdfs_are_accepted` in src-tauri/src/pdf_export.rs.
-// Still pending, because they are not automated anywhere:
-test.todo("PENDING: export from the assembled production portable package (the validation hooks are deliberately absent there); owner manual acceptance covers it");
-test.todo("PENDING: export with extended-length (\\\\?\\) book and destination paths on Windows");
-test.todo("PENDING: export of a publication with mixed named page sizes (the exporter reports an error instead of guessing)");
+// Items that were pending, and where they are covered now:
+// Production export: covered natively by scripts/production-export-check.ps1 (assembled production executable, real Save dialog through UI Automation), run by the portable workflow.
+// Extended-length paths: covered natively by scripts/native-pdf-check.cjs (destination of more than 300 characters with the \\?\ prefix) and by the Rust unit tests in pdf_export.rs.
+// Mixed named page sizes: resolved by decision. The layout engine (preview and export alike) uses the book's single page size; scripts/e2e-pdf-export.cjs proves the export equals the preview for a stylesheet with a named @page size. Per-section page sizes are not an approved feature (docs/PDF-EXPORT.md).

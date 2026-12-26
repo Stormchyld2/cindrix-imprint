@@ -64,5 +64,13 @@ const { png, SIZES, manuscript, CSS, verifyPdf } = require('./lib-pdf-fixture.cj
   await exp(); await page.waitForFunction(() => window.__req, null, { timeout: 30000 });
   ok(/DRAFTONLY123/.test(await page.evaluate(() => window.__req.body)), 'unsaved manuscript edits are part of the exported publication');
   ok(errs.length === 0, 'no page errors', errs.slice(0, 2).join(' | '));
+  // Named @page sizes: the layout engine lays every page out at the book's one size, in the preview and in the export alike.
+  {
+    const ep = await b.newPage(); const req = { body: '<section class="doc"><p>First page text.</p></section><section class="doc wide" style="page:wide"><p>Second size text.</p></section>', css: '@page { size: letter; margin: 0.5in } @page wide { size: a4 landscape; margin: 0.5in } .wide { page: wide; break-before: page }' };
+    await ep.addInitScript((req) => { window.__reports = []; window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (cmd, args) => { if (cmd === 'pdf_export_take_job') return { body: req.body, css: req.css }; if (cmd === 'pdf_export_report') { window.__reports.push(args.report); return null; } return null; } }; }, req);
+    await ep.goto('http://127.0.0.1:4173/export-frame.html'); await ep.waitForFunction(() => window.__reports.length, null, { timeout: 120000 });
+    const r = (await ep.evaluate(() => window.__reports))[0]; await ep.close();
+    ok(r.ok === true && r.pages === 2 && Math.round(r.widthPx) === 816 && Math.round(r.heightPx) === 1056, 'a named @page size does not change the page size: the export has the one size the preview shows', JSON.stringify(r));
+  }
   await b.close(); console.log(fails ? 'SOME FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(2); });

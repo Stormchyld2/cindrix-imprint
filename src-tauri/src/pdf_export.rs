@@ -243,6 +243,23 @@ mod tests {
         assert_eq!(with_pdf_extension(Path::new("a/b.PDF")), PathBuf::from("a/b.PDF"));
         assert_eq!(with_pdf_extension(Path::new("a/b.pdf.txt")), PathBuf::from("a/b.pdf.txt.pdf"));
     }
+    /// Extended-length (`\\?\\`) destinations of more than 260 characters: the temporary file, the no-clobber link and the final
+    /// move are the same operations the export performs. Runs on Windows only.
+    #[cfg(windows)]
+    #[test]
+    fn extended_length_destinations_work() {
+        let d = tempfile::tempdir().unwrap();
+        let mut dir = std::path::PathBuf::from(format!(r"\\?\{}", d.path().display()));
+        while dir.as_os_str().len() < 300 { dir.push("extended-length-folder"); }
+        std::fs::create_dir_all(&dir).unwrap();
+        let tmp = dir.join(".book.imprint-export-1.tmp"); let dest = with_pdf_extension(&dir.join("book"));
+        std::fs::write(&tmp, [b"%PDF-1.4\n".as_slice(), &[b'x'; 200], b"\n%%EOF\n"].concat()).unwrap();
+        assert!(looks_like_pdf(&tmp));
+        std::fs::hard_link(&tmp, &dest).unwrap();
+        assert_eq!(std::fs::hard_link(&tmp, &dest).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        std::fs::remove_file(&tmp).unwrap();
+        assert!(looks_like_pdf(&dest) && dest.to_string_lossy().ends_with(".pdf"));
+    }
     #[test]
     fn only_complete_pdfs_are_accepted() {
         let d = tempfile::tempdir().unwrap();
