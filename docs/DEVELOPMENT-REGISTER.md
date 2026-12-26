@@ -117,3 +117,21 @@ Windows portable launch and owner manuscript persistence tests passed; live prev
 
 ### Renderer consolidation — owner approved, in progress
 Paged.js sole active composition controller; frontend and Rust legacy PDF command retirement checkpoint. Dependency lockfile, archived script disposition, native testing and regression closure remain pending. PDF export separate and unavailable. No portable package authorized.
+
+
+### Remediation Package 02 — native artwork, editing and chapter validation (2026-12-26)
+Baseline 0afbba3 on PR 1 (unmerged). Detail, method and matrix: `docs/REMEDIATION-PACKAGE-02.md`.
+
+| Item | Status |
+| --- | --- |
+| Artwork Library on the real Windows file system (import, drop, duplicates, insert, replace usages, remove placement, delete to `.imprint-trash`, recovery, shared and publication libraries, gallery/list, search, sort, categories, usage) | Self-verified (native WebView2 on a CI Windows runner, real disk checks). Not independently verified, not owner accepted |
+| Persistence across a real restart (library, shared folder, view mode, sort, category, picture placement) | Self-verified (native, two launches) |
+| Selection, resize handles, drag between columns and pages, undo/redo, captions, Markdown authoritative | Self-verified (native) |
+| Chapter mode: insert, reorder, remove, early edit, page size, margins, captions, column and page breaks, spanning table, whole-book numbering | Self-verified (native: per-chapter start pages and totals equal a whole-book render) |
+| `\pagebreak` and `\column` without blank lines | Implemented; unit (`tests/breaks.test.ts`), Chromium (`scripts/e2e-breaks.cjs`) and native evidence |
+| Defect N-01: preview pane collapsed to 20 px under a tall Picture Format toolbar | Fixed in `src/app.css`; found by the native run |
+| Independent picture height | Deferred (unchanged) |
+| Cross-chapter drag in chapter mode | Not possible by design (one chapter on screen) |
+| Native 300-350 page benchmark | Not done (120-page native and 270-page Chromium results stand) |
+| PR 1 mergeability | Conflicts with main (main gained its own windows-build.yml). Not resolved; owner/coordinator decision |
+| Independent verification (Atlas), manual Windows acceptance (Jay) | Not done |

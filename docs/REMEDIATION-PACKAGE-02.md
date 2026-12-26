@@ -26,12 +26,12 @@ deferred. Status words as in Remediation Package 01. Nothing here is independent
 | Delete warning names the affected document | Self-verified (native) | warning text |
 | Shared library copy-in, shared trash, shared deletion does not break the publication | Self-verified (native) | copy is byte-identical; manuscript never names the shared folder |
 | Gallery and list views, search, sort, categories, usage, used/unused filter | Self-verified (native) | UI assertions; `artwork/library.json` content |
-| Persistence across a real restart (library, shared folder, view mode, sort, category) | See evidence below | phase 2 of the CI step |
+| Persistence across a real restart (library, shared folder, view mode, sort, category) | Self-verified (native) | phase 2 of the CI step, after a real restart |
 | Selection and resize handles; resize writes `width=`; undo/redo | Self-verified (native) | mouse drag on a handle; Markdown line before/after; Ctrl+Z / Ctrl+Y |
-| Dragging between columns; between pages | See evidence below | mouse drag in the preview; Markdown block moves; position after the move |
+| Dragging between columns; between pages | Self-verified (native) | mouse drag in the preview; Markdown block moves; position after the move |
 | Captions: render as a figure, survive resize and move | Self-verified (native) | `caption="..."` kept in the Markdown line |
 | Markdown is authoritative | Self-verified (native) | placement after a real restart equals the placement before, with no state other than the files |
-| Chapter mode: insert, reorder, remove, early edit, page size, margins | See evidence below | per chapter, the start page in chapter mode equals the start page in a whole-book render; totals equal |
+| Chapter mode: insert, reorder, remove, early edit, page size, margins | Self-verified (native) | per chapter, the start page in chapter mode equals the start page in a whole-book render; totals equal |
 | Chapter mode: artwork with captions, column break, page break, spanning table | Self-verified (native) | same facts in both modes |
 | `\pagebreak` / `\column` without blank lines | Implemented, Self-verified (unit, Chromium, native) | `tests/breaks.test.ts`, `scripts/e2e-breaks.cjs`, native Beta chapter fixture |
 

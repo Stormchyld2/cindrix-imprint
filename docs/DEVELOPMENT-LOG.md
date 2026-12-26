@@ -110,3 +110,11 @@ Run 51807816238 at acfa318: npm ci, Svelte/TypeScript, six frontend test files, 
 
 ## 2026-12-25 — Manual acceptance remediation (WP1–WP6)
 Baseline f3f4ca0. Commits: 3e2ce40 layout/pagination, eb1ef15 workspace state/navigation/Draft, a4affa2 stylesheets/Settings, bc8e696 editing controls/snippets/Homebrewery comparison, e9b8fe7 native harness fixtures plus three defects they exposed (column breaks, stranded table row, click-reveal), 54ff70f audit note. Details and evidence: docs/MANUAL-ACCEPTANCE-REMEDIATION.md.
+
+## 2026-12-26 — Remediation Package 02: native artwork, editing, chapters, breaks
+Baseline 0afbba3. Commits: 7da3596 (native seed hook, native artwork/chapter script, break comment blocks), 454c748 (e2e-breaks), 7ca1e7c, 4d9d232, 37614e8, f63cdb2, 8d77151, 946857b, 5bc5c60 (native script and CI fixes; preview-pane CSS fix N-01).
+Method: validation-only build seeds a real library and shared folder on the runner disk; `scripts/native-artwork-check.cjs` drives the real WebView2 over CDP and reads the disk with node; two launches with one profile (workflows, then a real restart).
+Result at 5bc5c60 (run 51888979839): 140 checks passed, 0 failed, in both launches. Earlier runs failed on harness mistakes (hidden-editor selectors, CSP blocking waitForFunction, virtualised editor, unsaved replace, scroll not sticking for the cross-page drag, `library.json` counted as artwork) and on real defect N-01, all corrected and rerun.
+Local: vitest 74 passed + 7 todo, cargo test 27 passed, svelte-check/tsc 0 errors, all Chromium e2e suites passed.
+Break syntax: `\pagebreak`/`\column` lines become HTML comment blocks before parsing, so no blank line is needed; code fences stay literal.
+Limitations: see `docs/REMEDIATION-PACKAGE-02.md`. Mocked Chromium tests are not native proof; native evidence is from a CI runner, not Jay's machine. No independent verification or owner acceptance claimed.
