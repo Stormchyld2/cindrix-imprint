@@ -125,7 +125,7 @@ Baseline 0afbba3 on PR 1 (unmerged). Detail, method and matrix: `docs/REMEDIATIO
 | Item | Status |
 | --- | --- |
 | Artwork Library on the real Windows file system (import, drop, duplicates, insert, replace usages, remove placement, delete to `.imprint-trash`, recovery, shared and publication libraries, gallery/list, search, sort, categories, usage) | Self-verified (native WebView2 on a CI Windows runner, real disk checks). Not independently verified, not owner accepted |
-| Persistence across a real restart (library, shared folder, view mode, sort, category, picture placement) | Self-verified (native, two launches) |
+| Persistence across a real restart (library, shared folder, view mode, sort, category, picture placement) | Self-verified (native, two launches). After finding RP02-IV-01 the restart launch no longer re-seeds the settings; run 51896512146, 142 passed |
 | Selection, resize handles, drag between columns and pages, undo/redo, captions, Markdown authoritative | Self-verified (native) |
 | Chapter mode: insert, reorder, remove, early edit, page size, margins, captions, column and page breaks, spanning table, whole-book numbering | Self-verified (native: per-chapter start pages and totals equal a whole-book render) |
 | `\pagebreak` and `\column` without blank lines | Implemented; unit (`tests/breaks.test.ts`), Chromium (`scripts/e2e-breaks.cjs`) and native evidence |
@@ -135,3 +135,4 @@ Baseline 0afbba3 on PR 1 (unmerged). Detail, method and matrix: `docs/REMEDIATIO
 | Native 300-350 page benchmark | Not done (120-page native and 270-page Chromium results stand) |
 | PR 1 mergeability | Conflict with main resolved 2026-12-26 by merge eb3189b keeping the superset workflow; automatic PR checks verified (run 51893257113). PR remains unmerged |
 | Independent verification (Atlas), manual Windows acceptance (Jay) | Not done |
+| RP02-IV-01 (Atlas): restart phase re-seeded library/shared settings | Resolved in the validation build (d80c30e, f1f9a9b); rerun passed; awaiting Atlas's re-check |

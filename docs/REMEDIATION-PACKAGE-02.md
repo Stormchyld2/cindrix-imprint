@@ -53,3 +53,13 @@ unchanged. Code fences and inline code are left literal. A backslash command ins
 - Dragging a picture between chapters is not possible in chapter mode (one chapter is on screen).
 - The native evidence comes from the CI runner (Windows, WebView2, 1024-pixel-class window). Jay's manual Windows
   acceptance is still required.
+
+## Independent review finding RP02-IV-01 (Atlas) — resolved
+Finding: the validation-only start-up seeding in `src-tauri/src/lib.rs` ran on every launch where `IMPRINT_VALIDATION_ROOT` was set, so the
+restart phase rewrote the remembered library and the shared-folder setting before asserting that they survived. Those two earlier passes did not
+demonstrate persistence. Confirmed correct.
+Correction (validation build only; production code unchanged, so the portable build was not rebuilt):
+- Seeding now needs `IMPRINT_VALIDATION_SEED`, which CI sets for phase 1 only and removes for phase 2. `IMPRINT_VALIDATION_ROOT` stays set for the filesystem assertions.
+- Phase 2 asserts the seed variable is unset, so nothing re-seeds the settings.
+- The restart manuscript check is stronger: the chapter file's SHA-256 after the restart equals its SHA-256 at the end of phase 1, and scrolling the whole editor shows every non-empty saved line (40 of 40) and no other text. The editor comparison is by trimmed non-empty lines, not a raw character diff.
+Result: run 51896512146 on f1f9a9b: 142 native checks passed, 0 failed. The library, shared folder, view mode, sort, category and picture placement survived a real restart with no re-seeding. The first rerun (51895199756) already showed the persistence checks passing without the seed; its only failure was my first editor assertion, which I replaced.
