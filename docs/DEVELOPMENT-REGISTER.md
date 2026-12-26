@@ -133,5 +133,5 @@ Baseline 0afbba3 on PR 1 (unmerged). Detail, method and matrix: `docs/REMEDIATIO
 | Independent picture height | Deferred (unchanged) |
 | Cross-chapter drag in chapter mode | Not possible by design (one chapter on screen) |
 | Native 300-350 page benchmark | Not done (120-page native and 270-page Chromium results stand) |
-| PR 1 mergeability | Conflicts with main (main gained its own windows-build.yml). Not resolved; owner/coordinator decision |
+| PR 1 mergeability | Conflict with main resolved 2026-12-26 by merge eb3189b keeping the superset workflow; automatic PR checks verified (run 51893257113). PR remains unmerged |
 | Independent verification (Atlas), manual Windows acceptance (Jay) | Not done |

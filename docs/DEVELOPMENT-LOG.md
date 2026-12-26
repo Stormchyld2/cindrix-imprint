@@ -118,3 +118,6 @@ Result at 5bc5c60 (run 51888979839): 140 checks passed, 0 failed, in both launch
 Local: vitest 74 passed + 7 todo, cargo test 27 passed, svelte-check/tsc 0 errors, all Chromium e2e suites passed.
 Break syntax: `\pagebreak`/`\column` lines become HTML comment blocks before parsing, so no blank line is needed; code fences stay literal.
 Limitations: see `docs/REMEDIATION-PACKAGE-02.md`. Mocked Chromium tests are not native proof; native evidence is from a CI runner, not Jay's machine. No independent verification or owner acceptance claimed.
+
+## 2026-12-26 — PR 1 conflict with main resolved (owner approved)
+`main` gained b54e96e adding `.github/workflows/windows-build.yml` (add/add conflict). Comparison: main's file is a strict subset of the branch's (the branch adds 44 lines, main adds none that the branch lacks; same triggers incl. `pull_request` to main, same inputs, same packaging). Resolution: merged main into the PR branch (merge commit eb3189b, no force-push, `main` not modified) keeping the branch's workflow, which preserves native validation, the artwork/chapter native check, portable packaging, production safeguards, diagnostics and validation-only feature isolation. Automatic pull_request check run 51893257113 on eb3189b: success, 140 native checks passed, 0 failed. PR not merged; no acceptance claimed.
