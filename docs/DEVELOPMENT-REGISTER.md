@@ -57,7 +57,7 @@ Small and reversible, listed so the owner can object.
 | Library folder selection, refresh, open books, remembered location | Works on Windows (owner test); Library view reworked, see defect W-04 |
 | Live paginated page preview (Paged.js), source mapping, image tools, Homebrewery-derived syntax and snippets | Verified in Chromium with mocked Tauri; **failed in the Windows app** (defect W-01); fix awaiting owner retest |
 | PDF viewer | Opens existing PDFs |
-| PDF export, PDF engine | Not implemented (WebView2 export is a future task) |
+| PDF export | Implemented on branch `feature/pdf-export` (WebView2 print-to-PDF of the Paged.js layout); see `docs/PDF-EXPORT.md`. Not on the PR 1 branch |
 | Windows acceptance | Not yet accepted |
 
 ## Windows acceptance defects (first owner test)
