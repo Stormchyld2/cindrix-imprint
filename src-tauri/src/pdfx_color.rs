@@ -420,6 +420,16 @@ mod tests {
         Some(out)
     }
 
+    /// Regenerates the fixture used by the native Windows check: IMPRINT_WRITE_TEST_ICC=1 cargo test writes_the_fixture_profile
+    #[test]
+    fn writes_the_fixture_profile() {
+        let bytes = cmyk_profile().unwrap();
+        assert!(Converter::new(&bytes, 300.0).is_ok());
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests-data/synthetic-cmyk.icc");
+        if std::env::var("IMPRINT_WRITE_TEST_ICC").is_ok() { std::fs::write(path, &bytes).unwrap(); }
+        else if let Ok(on_disk) = std::fs::read(path) { assert_eq!(on_disk, bytes, "tests-data/synthetic-cmyk.icc is out of date"); }
+    }
+
     #[test]
     fn content_operators_convert_and_black_stays_on_the_k_plate() {
         let Some(icc) = cmyk_profile() else { eprintln!("SKIPPED: no CMYK test profile"); return };
