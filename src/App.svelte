@@ -21,6 +21,7 @@
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { artworkRefs, mimeFor, toDataUrl, pdfFileName, describeOutcome, type ExportOutcome } from './lib/pdf-export';
+  import { buildDocx } from './lib/docx-export';
   import { listen } from '@tauri-apps/api/event';
   import { detectEol, toEditorText, toDiskText, type Eol } from './lib/persistence';
   type Book = {schemaVersion:number;id:string;title:string;css:string;sections:{path:string;type:string;title?:string|null;columns?:1|2|null;start?:'page'|'continuous'|null}[];layout?:unknown;stylesheet?:unknown};
@@ -774,7 +775,8 @@
   // ---- PDF export -----------------------------------------------------------------------------------------------------
   // Exports what the preview shows (including unsaved edits) for the whole publication, or for one section. The pages are laid out
   // by Paged.js in a hidden window and written by the system WebView2; see src-tauri/src/pdf_export.rs.
-  let exporting = $state<{ stage: string; text: string } | null>(null);
+  let exporting = $state<{ stage: string; text: string; kind?: 'pdf' | 'word' } | null>(null);
+  let wordPick = $state<Record<number, boolean>>({}), wordToc = $state(false), wordCancelled = false;
   async function exportPdf(only: number | null = null) {
     if (exporting) return;
     const indexes = only === null ? book.sections.map((_, i) => i) : [only];
@@ -805,7 +807,36 @@
     } catch (error) { say(`PDF export failed. ${String(error)}`, 'error'); }
     finally { stop?.(); exporting = null; }
   }
-  function cancelExport() { if (exporting) { exporting = { stage: 'cancel', text: 'Cancelling…' }; void invoke('pdf_export_cancel'); } }
+  function cancelExport() { if (exporting) { const word = exporting.kind === 'word'; exporting = { kind: exporting.kind, stage: 'cancel', text: 'Cancelling…' }; if (word) wordCancelled = true; else void invoke('pdf_export_cancel'); } }
+  /** Editable Word export: built from the Markdown and the publication settings (not from the rendered pages). Nothing in the manuscript changes. */
+  async function exportWord(indexes: number[]) {
+    if (exporting) return;
+    if (!indexes.length || indexes.every(i => !(drafts[i] ?? '').trim())) { say('There is nothing to export yet: choose at least one document that has text.', 'warn'); return; }
+    wordCancelled = false;
+    try {
+      const title = indexes.length === book.sections.length ? book.title : `${book.title} - ${indexes.length === 1 ? docName(indexes[0]) : 'selected chapters'}`;
+      let chosen: { path: string; existed: boolean } | null;
+      try { chosen = await invoke<{ path: string; existed: boolean } | null>('docx_choose', { suggested: pdfFileName(title).replace(/\.pdf$/, '.docx'), startDir: root || null }); }
+      catch (error) { say(`The save dialog failed: ${error}`, 'error'); return; }
+      if (!chosen) { say('Word export cancelled; nothing was written.', 'info'); return; }
+      exporting = { kind: 'word', stage: 'prepare', text: 'Collecting pictures…' };
+      const refs = [...new Set(indexes.flatMap(i => artworkRefs(drafts[i] ?? '')))], images: Record<string, { bytes: Uint8Array; mime: string }> = {};
+      await Promise.all(refs.map(async (ref) => { try { if (root) images[ref] = { bytes: Uint8Array.from(await invoke<number[]>('read_artwork', { root, path: ref })), mime: mimeFor(ref) }; } catch { /* reported as a warning by the exporter */ } }));
+      if (wordCancelled) { say('Word export cancelled; no file was written or changed.', 'info'); return; }
+      if (exporting) exporting = { kind: 'word', stage: 'build', text: 'Building the Word document…' };
+      await new Promise(r => setTimeout(r, 30));
+      const result = await buildDocx({ title: book.title, sections: indexes.map(i => ({ title: docName(i), type: book.sections[i].type, markdown: drafts[i] ?? '', columns: sectionLayouts[i].columns, start: sectionLayouts[i].start })), layout, images, includeToc: wordToc });
+      if (wordCancelled) { say('Word export cancelled; no file was written or changed.', 'info'); return; }
+      if (exporting) exporting = { kind: 'word', stage: 'finish', text: 'Saving the file…' };
+      const out = await invoke<{ path: string; bytes: number }>('docx_write', result.bytes, { headers: { 'x-dest': encodeURIComponent(chosen.path), 'x-overwrite': chosen.existed ? '1' : '0' } });
+      const kb = out.bytes > 1048576 ? (out.bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(out.bytes / 1024)) + ' KB';
+      exportNotes = result.warnings;
+      say(`Exported ${result.stats.sections} document${result.stats.sections === 1 ? '' : 's'} to Word (${result.stats.paragraphs} paragraphs, ${result.stats.tables} table${result.stats.tables === 1 ? '' : 's'}, ${result.stats.images} picture${result.stats.images === 1 ? '' : 's'}, ${kb}): ${out.path}. ${result.warnings.length} compatibility note${result.warnings.length === 1 ? '' : 's'} are listed in the Publishing center.`, result.warnings.length ? 'warn' : 'ok');
+    } catch (error) { say(`Word export failed. ${String(error)}`, 'error'); }
+    finally { exporting = null; }
+  }
+  let exportNotes = $state<string[]>([]);
+
   async function openPdf(event: Event) {
     const file = (event.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
@@ -933,6 +964,11 @@
     <section><h2>Rendering engine</h2><p>Paged.js: {renderStatus}</p><p class="muted">Open the live preview to initialize and compose the publication.</p><button onclick={()=>{view='workspace';refreshPreview();}}>Render preview</button></section>
     <section><h2>Publication checks</h2><p>Checks the saved book package on disk.</p><button disabled={!root||busy} onclick={validateBook}>Validate book</button></section>
     <section><h2>PDF output</h2><p>Writes the pages exactly as the live preview lays them out (including unsaved edits) to a PDF file. Works offline. Existing PDFs can be opened in the PDF viewer.</p><div class="toolbar"><button class="primary" disabled={!!exporting} onclick={()=>exportPdf()}>Export PDF</button><button disabled={!!exporting||!book.sections.length} title="Exports the section open in the editor on its own; page numbers start at 1" onclick={()=>exportPdf(selected)}>Export current section</button></div></section>
+    <section><h2>Word document (.docx)</h2><p>Writes an editable Microsoft Word file from your Markdown: headings, lists, tables, pictures, breaks, columns, headers, page numbers and styles. Microsoft Word is not needed to create it. Word paginates differently from the preview, and anything that cannot be carried over is listed below.</p>
+      <div class="word-pick" role="group" aria-label="Documents to export to Word">{#each book.sections as sec, i (sec.path)}<label><input type="checkbox" checked={wordPick[i] !== false} onchange={(e)=>wordPick={...wordPick,[i]:(e.currentTarget as HTMLInputElement).checked}}/> {docName(i)}</label>{/each}</div>
+      <label><input type="checkbox" bind:checked={wordToc}/> Include an updateable table of contents</label>
+      <div class="toolbar"><button class="primary" disabled={!!exporting||!book.sections.length} onclick={()=>exportWord(book.sections.map((_,i)=>i).filter(i=>wordPick[i]!==false))}>Export selected to Word</button><button disabled={!!exporting||!book.sections.length} title="Exports the document open in the editor on its own" onclick={()=>exportWord([selected])}>Export current chapter</button></div>
+      {#if exportNotes.length}<div class="banner warn" role="status"><ul>{#each exportNotes as n}<li>{n}</li>{/each}</ul></div>{/if}</section>
   </div></div></main>
 {/if}
 <div class="workspace-shell" hidden={view!=='workspace'}>
@@ -1079,7 +1115,7 @@
 </div>
 <div class="app-status {messageKind}" role="status"><span>{renderStatus==='Rendering'?'Rendering…':busy?'Working…':saving?'Saving…':dirty?'Unsaved changes':'Ready'}</span><span class="msg">{message}</span></div>
 {#if exporting}
-  <div class="modal-backdrop" role="presentation"><div class="modal" role="dialog" aria-modal="true" aria-label="Exporting PDF"><h3>Exporting PDF</h3><p role="status" aria-live="polite">{exporting.text}</p><div class="progress" aria-hidden="true"><span></span></div><p class="muted">The manuscript is not changed. You can cancel; no partial file is left behind.</p><div class="toolbar"><button disabled={exporting.stage==="cancel"} onclick={cancelExport}>Cancel export</button></div></div></div>
+  <div class="modal-backdrop" role="presentation"><div class="modal" role="dialog" aria-modal="true" aria-label={exporting.kind==='word'?'Exporting Word document':'Exporting PDF'}><h3>{exporting.kind==='word'?'Exporting Word document':'Exporting PDF'}</h3><p role="status" aria-live="polite">{exporting.text}</p><div class="progress" aria-hidden="true"><span></span></div><p class="muted">The manuscript is not changed. You can cancel; no partial file is left behind.</p><div class="toolbar"><button disabled={exporting.stage==="cancel"} onclick={cancelExport}>Cancel export</button></div></div></div>
 {/if}
 {#if aLib}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

@@ -1,6 +1,7 @@
 mod artwork;
 mod books;
 mod pdf_export;
+mod docx_export;
 mod workspace;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,6 +63,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             set_unsaved,
             exit_app,
+            docx_export::docx_choose,
+            docx_export::docx_write,
             pdf_export::pdf_export_choose,
             pdf_export::pdf_export_run,
             pdf_export::pdf_export_cancel,

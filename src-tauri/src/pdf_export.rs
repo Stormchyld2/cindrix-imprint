@@ -34,7 +34,7 @@ pub struct ExportRequest { body: String, css: String, dest: String, overwrite: b
 pub struct ExportOutcome { cancelled: bool, path: String, pages: u32, bytes: u64, width_in: f64, height_in: f64, layout_ms: u64, write_ms: u64 }
 
 #[derive(Serialize)]
-pub struct Chosen { path: String, existed: bool }
+pub struct Chosen { pub path: String, pub existed: bool }
 
 /// What the export window reports once Paged.js has laid out every page (or failed).
 #[derive(Deserialize, Debug)]
@@ -88,7 +88,7 @@ pub fn pdf_export_report(state: tauri::State<ExportState>, report: Report) -> Re
 pub fn pdf_export_cancel(state: tauri::State<ExportState>) { state.cancel.store(true, Ordering::SeqCst); }
 
 /// Explains a failure to write at `dir` in terms a person can act on.
-fn write_hint(e: &std::io::Error, what: &str) -> String {
+pub(crate) fn write_hint(e: &std::io::Error, what: &str) -> String {
     use std::io::ErrorKind::*;
     let why = match e.kind() {
         NotFound => "the folder does not exist any more".to_string(),

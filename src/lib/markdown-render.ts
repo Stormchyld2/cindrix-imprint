@@ -32,6 +32,9 @@ function maskInline(text: string, fn: (t: string) => string): string {
   return fn(masked).replace(/\u0000(\d+)\u0000/g, (_m, i) => spans[Number(i)]);
 }
 
+/** The same Markdown dialect as the preview, as tokens (used by the Word export so both read the manuscript identically). */
+export function lexMarkdown(source: string) { return marked.lexer(source); }
+
 export function renderDocument(markdown: string, resolve: (path: string) => string = (p) => p): string {
   // A line holding only \pagebreak (or \column) is a manual break, kept in the source and ignored by other Markdown tools. The line
   // becomes an HTML comment block: a type-2 HTML block ends on its own line and interrupts a paragraph or list item, so no blank
