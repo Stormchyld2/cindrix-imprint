@@ -310,7 +310,7 @@ const png = (w, h, rgb = [70, 130, 180]) => {
     await page.locator('.editor-slot:not([hidden]) .ribbon-tabs').first().getByRole('tab', { name: 'Layout' }).click(); await page.locator('.editor-slot:not([hidden]) [aria-label="Page size"]').selectOption(''); await wait(1200);
     // back to the whole book and record where the Introduction pictures now are, for the restart check
     await scope.selectOption('book'); await openDoc(/ntroduction/i); await settleWhole();
-    const rec = await placementNow(); fs.writeFileSync(path.join(ROOT, 'phase1-manipulation.json'), JSON.stringify(rec)); log('final placement ' + JSON.stringify(rec)); await shot('chapters');
+    const rec = await placementNow(); rec.ch1sha = require('crypto').createHash('sha256').update(readCh1()).digest('hex'); fs.writeFileSync(path.join(ROOT, 'phase1-manipulation.json'), JSON.stringify(rec)); log('final placement ' + JSON.stringify(rec)); await shot('chapters');
   });
 
   if (PHASE === '2') {
@@ -323,10 +323,13 @@ const png = (w, h, rgb = [70, 130, 180]) => {
       check('the captioned picture is unchanged after reopening', c && c.page === rec.cap.page && c.right === rec.cap.right && Math.abs(c.w - rec.cap.w) <= 2, JSON.stringify({ rec: rec.cap, now: c }));
     });
     await section('state after restart', async () => {
+      check('phase 2 was started without the validation seed, so the app did not rewrite the remembered library or shared folder', !process.env.IMPRINT_VALIDATION_SEED);
+      const rec2 = JSON.parse(fs.readFileSync(path.join(ROOT, 'phase1-manipulation.json'), 'utf8'));
+      check('the chapter file is byte-identical to the end of phase 1 (SHA-256)', require('crypto').createHash('sha256').update(readCh1()).digest('hex') === rec2.ch1sha);
       await goDashboard();
       check('the library is remembered after a real restart', await page.locator('.book-grid button', { hasText: 'Native Art' }).count() === 1);
       await openBook(); await openIntro();
-      check('the manuscript on disk is what the editor shows after restart', (await page.locator(EDITOR).innerText()).includes('Manipulation') && readCh1().includes('artwork/blue.png'));
+      { const fl = new Set(readCh1().split(/\r?\n/).map((l) => l.trim())); const el = (await page.locator(EDITOR).innerText()).split(/\r?\n/).map((l) => l.trim()).filter(Boolean); check('every non-empty line the editor shows after restart is a line of the file on disk', el.length > 5 && el.every((l) => fl.has(l)), el.filter((l) => !fl.has(l)).slice(0, 3).join(' | ')); }
       await settle(); const f = await visibleFrame();
       check('pictures still load from the Windows disk after restart', await f.evaluate(() => [...document.querySelectorAll('img[data-path]')].length > 0 && [...document.querySelectorAll('img[data-path]')].every((i) => i.complete && i.naturalWidth > 0)));
       await page.getByRole('button', { name: /^Artwork$/ }).click(); await page.waitForSelector('.artlib'); await wait(800);

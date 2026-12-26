@@ -100,6 +100,7 @@ jobs:
             $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
             $listener.Start(); $env:IMPRINT_CDP_PORT = [string]$listener.LocalEndpoint.Port; $listener.Stop()
             $env:IMPRINT_NATIVE_PHASE = $phase
+            if ($phase -eq '1') { $env:IMPRINT_VALIDATION_SEED = '1' } else { Remove-Item Env:IMPRINT_VALIDATION_SEED -ErrorAction SilentlyContinue }
             $report = Join-Path $env:RUNNER_TEMP "native-check.artwork-$phase.txt"
             $p = $null
             try {

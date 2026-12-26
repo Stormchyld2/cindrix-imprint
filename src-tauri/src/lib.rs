@@ -35,7 +35,8 @@ pub fn run() {
             // Validation builds only: seed a real publication library and shared artwork folder on the runner's file system,
             // so the native check can drive the Artwork Library against real files. Not compiled into production builds.
             #[cfg(all(windows, feature = "cdp-validation"))]
-            if let Ok(root) = std::env::var("IMPRINT_VALIDATION_ROOT") {
+            // Seeding runs only on the first launch (IMPRINT_VALIDATION_SEED=1); a restart must not rewrite remembered settings.
+            if let (Ok(root), Ok(_)) = (std::env::var("IMPRINT_VALIDATION_ROOT"), std::env::var("IMPRINT_VALIDATION_SEED")) {
                 let root = std::path::PathBuf::from(root);
                 let (library, shared) = (root.join("library"), root.join("shared"));
                 std::fs::create_dir_all(&library)?; std::fs::create_dir_all(&shared)?;
