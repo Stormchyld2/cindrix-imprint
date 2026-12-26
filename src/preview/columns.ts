@@ -64,7 +64,7 @@ export function columnAwareFirstOverflowingChild(this: PagedLayoutLike, node: El
       // The few pixels of slack exist for a block pushed against the bottom of the LAST column. A block that ends just above the bottom of
       // column one is not at risk (the next block simply starts column two), and flagging it made Paged.js defer a different, later block
       // behind text that followed it (reproduced at several font sizes by comparing page word order).
-      const inFirstOfTwo = twoCols && Math.ceil(r.left) < bLeft + (bRight - bLeft) / 2 - 2;
+      const inFirstOfTwo = twoCols && (child as Element).tagName === "P" && Math.ceil(r.left) < bLeft + (bRight - bLeft) / 2 - 2;
       const slack = last && !inFirstOfTwo ? BOTTOM_SLACK : 0;
       const shown = inFirstOfTwo && last ? Math.floor(r.bottom) : bottom;
       if (Math.ceil(r.left) < bLeft || Math.floor(r.right) > bRight || Math.ceil(r.top) < bTop || shown > bBottom - slack + (last ? 0 : 2)) return child;
