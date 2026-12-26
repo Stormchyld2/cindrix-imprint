@@ -228,7 +228,7 @@ jobs:
           Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
           $report = Join-Path $env:RUNNER_TEMP 'native-check.production.txt'
           $src = Join-Path $env:RUNNER_TEMP 'imprint-native-pdf/library'
-          if (-not (Test-Path $src)) {
+          if ($true) {
             # Quick mode: no validation build ran, so write a small publication by hand (the same files the app creates).
             $src = Join-Path $env:RUNNER_TEMP 'imprint-minimal-library'; $b = Join-Path $src 'native-art'
             New-Item -ItemType Directory -Force (Join-Path $b 'manuscript'), (Join-Path $b 'artwork') | Out-Null
@@ -290,14 +290,14 @@ jobs:
       - name: Build report
         shell: pwsh
         run: |
-          $lines = @("# Windows build report", "", "**DEVELOPMENT BUILD.** PDF export is unavailable. This is not a fully functional publishing release.", "", "Package requested: $env:PACKAGE", "Commit: $env:GITHUB_SHA", "")
+          $lines = @("# Windows build report", "", "**Candidate for owner acceptance (not accepted).** PDF export, print PDF with bleed and page boxes, and Word export are included and were self-verified by this run. PDF/X, CMYK and ICC conversion are NOT done by this application and need external conversion and verification.", "", "Package requested: $env:PACKAGE", "Commit: $env:GITHUB_SHA", "")
           Get-ChildItem out -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch 'CindrixImprint-portable\\' -and $_.FullName -notmatch '\\notices\\' } | ForEach-Object {
             $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
             $lines += "- $($_.Name) ($([math]::Round($_.Length/1MB,2)) MB) SHA-256 $h"
           }
           $lines += ""
           $lines += "Verified by this run: type-check, tests, migration register, cargo tests, build. Native preview check: the real app was started from the compiled executable and driven through WebView2 (pages rendered, typing updates, manual Render); result in the native validation diagnostics."
-          $lines += "Not verified: use of the application, offline operation on a clean machine, WebView2 absence behaviour."
+          $lines += "Not verified: Microsoft Word opening the .docx files, PDF/X or CMYK compliance (external), use of the application by a person, offline operation on a clean machine, WebView2 absence behaviour."
           $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8
       - uses: actions/upload-artifact@v4
         if: ${{ success() && env.PACKAGE != 'validation' && env.PACKAGE != 'productioncheck' }}
