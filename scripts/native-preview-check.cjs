@@ -190,14 +190,14 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
     const pagesNow = async () => Number((/(\d+) pages? ·/.exec(await info()) || [0, 0])[1]);
     const stats = async () => /rendered in (\d+) ms/.exec(await info())?.[1];
     const t0 = Date.now(); await scope.selectOption('book');
-    for (let i = 0; i < 1200; i++) { if (await pagesNow() > 40 && !/chapter \d+ of/.test(await info())) break; await page.waitForTimeout(500); }
+    for (let i = 0; i < 360; i++) { if (await pagesNow() > 40 && !/chapter \d+ of/.test(await info())) break; await page.waitForTimeout(500); }
     const cold = Date.now() - t0, full = await pagesNow(); log(`BENCH whole book: ${full} pages, render ${await stats()} ms, wall ${cold} ms (cold, 3 documents x ${WORDS} words)`);
     check('whole book renders a long manuscript natively', full > 40, `pages=${full}`);
     const words = async () => ((await (await frame()).locator('.pagedjs_page_content').allTextContents()).join(' ').match(/B\d{6}/g) || []);
     const allWords = await words();
     check('whole book holds every benchmark word once', allWords.length === DOCS.length * WORDS && new Set(allWords).size === allWords.length, `${allWords.length}/${DOCS.length * WORDS}`);
     const t1 = Date.now(); await scope.selectOption('chapter');
-    for (let i = 0; i < 1200; i++) { if (/every chapter measured/.test(await info())) break; await page.waitForTimeout(500); }
+    for (let i = 0; i < 360; i++) { if (/every chapter measured/.test(await info())) break; await page.waitForTimeout(500); }
     const note = await info(), total = Number((/Book: (\d+) pages/.exec(note) || [0, 0])[1]);
     log(`BENCH chapter mode: ${note.trim().slice(0, 170)}; first paint plus background measurement of the book took ${Date.now() - t1} ms`);
     check('chapter-measured book total equals the whole-book page count', total === full, `${total} vs ${full}`);
