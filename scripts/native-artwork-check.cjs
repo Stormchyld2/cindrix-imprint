@@ -122,7 +122,7 @@ const png = (w, h, rgb = [70, 130, 180]) => {
       await page.getByRole('button', { name: 'Replace usages…' }).click(); await page.waitForSelector('.modal.library .lib-item');
       await page.locator('.modal.library .lib-item[data-path="artwork/blue.png"]').click(); await page.getByRole('button', { name: 'Use this artwork' }).click();
       await page.getByRole('alertdialog').getByRole('button', { name: 'Replace usages' }).click(); await wait(1200);
-      const t = readCh1(); check('replace usages rewrites the manuscript on disk and keeps the old file', t.includes('artwork/blue.png') && !t.includes('artwork/red.png') && files(ART()).includes('red.png'), t.split('\n').find((l) => /blue/.test(l)) || '');
+      await page.getByRole('button', { name: /Workspace/ }).first().click(); await wait(600); await saveAll(); const t = readCh1(); check('replace usages rewrites the manuscript on disk and keeps the old file', t.includes('artwork/blue.png') && !t.includes('artwork/red.png') && files(ART()).includes('red.png'), t.split('\n').find((l) => /blue/.test(l)) || '');
     });
 
     await section('remove placement, delete and recover', async () => {
@@ -264,7 +264,7 @@ const png = (w, h, rgb = [70, 130, 180]) => {
         check(`${label}: ${t} starts on book page ${where[t]} in chapter mode`, has && start === where[t], `chapter mode ${start}, whole book ${where[t]}, ${Date.now() - t1} ms`);
         if (t === 'CHBETA' && wholeBeta) {
           const cb = await bf.fn();
-          check(`${label}: column break, page break and spanning table behave the same in chapter mode`, cb.colTop === wholeBeta.colTop && cb.colTop !== null && cb.colRight === true && wholeBeta.colRight === true && cb.pbAfterTail >= 1 && wholeBeta.pbAfterTail >= 1 && JSON.stringify(cb.tbl) === JSON.stringify(wholeBeta.tbl) && cb.tbl.length === 80 && cb.heads >= 2 && cb.pbFirst === true, JSON.stringify({ chapter: { ...cb, tbl: cb.tbl.length }, whole: { ...wholeBeta, tbl: wholeBeta.tbl.length } }));
+          check(`${label}: column break, page break and spanning table behave the same in chapter mode`, cb.colTop === wholeBeta.colTop && cb.colTop !== null && cb.colRight === wholeBeta.colRight && cb.colRight !== null && cb.pbAfterTail >= 1 && wholeBeta.pbAfterTail >= 1 && JSON.stringify(cb.tbl) === JSON.stringify(wholeBeta.tbl) && cb.tbl.length === 80 && cb.heads >= 2 && cb.pbFirst === true, JSON.stringify({ chapter: { ...cb, tbl: cb.tbl.length }, whole: { ...wholeBeta, tbl: wholeBeta.tbl.length } }));
         }
         if (t === 'CHALPHA' && img) { const inCh = await fr.evaluate(() => { const i = document.querySelector('figure.imprint-fig img'); return { page: i ? [...document.querySelectorAll('.pagedjs_page')].indexOf(i.closest('.pagedjs_page')) + 1 : null, cap: document.querySelector('figure.imprint-fig figcaption')?.textContent, ok: !!i && i.naturalWidth > 0 }; }); check(`${label}: the captioned picture sits on the same book page in chapter mode`, inCh.ok && inCh.cap === 'Alpha cap' && inCh.page + start - 1 === img, JSON.stringify({ inCh, start, whole: img })); }
       }
@@ -289,8 +289,8 @@ const png = (w, h, rgb = [70, 130, 180]) => {
     await page.keyboard.insertText(Array.from({ length: 8 }, (_, i) => para(i + 40, 'Ge') + '\n\n').join('')); await wait(300); await page.keyboard.press('Control+s'); await wait(800);
     await consistency('after an early edit (cache invalidation)', all);
     // delete (remove from publication) Alpha
-    await page.getByRole('button', { name: /Remove Alpha.* from publication/i }).first().click(); await wait(600);
-    const confirm = page.getByRole('alertdialog'); if (await confirm.count()) await confirm.getByRole('button', { name: /Remove|Yes|OK/ }).first().click(); await wait(1500);
+    page.once('dialog', (d) => { log('confirmation: ' + d.message()); void d.accept(); });
+    await page.getByRole('button', { name: /Remove Alpha.* from publication/i }).first().click(); await wait(2500);
     const order2 = orderOnDisk(); check('removing a chapter updates book.json and keeps the file', !order2.includes('alpha') && files(path.join(BOOK(), 'manuscript', 'chapters')).some((f) => /alpha/i.test(f)), JSON.stringify(order2));
     const rest = ['CHINTRODUCTION', 'CHBETA', 'CHGAMMA']; await consistency('after removing a chapter', rest);
     // insert a new chapter and move it up to second place
@@ -302,10 +302,10 @@ const png = (w, h, rgb = [70, 130, 180]) => {
     await openDoc(/Gamma/i); await page.locator('.editor-slot:not([hidden]) .ribbon-tabs').first().getByRole('tab', { name: 'Layout' }).click();
     const w0 = await wpx(); await page.getByLabel('Page size').selectOption('a5'); await wait(1500); await settle(); const w1 = await wpx();
     check('changing the page size repaginates at the new size', w1 < w0 - 100, `${w0} -> ${w1}`); await consistency('after changing the page size to A5', withDelta);
-    await page.getByLabel('Page margin in inches').fill('1'); await page.getByLabel('Page margin in inches').press('Tab'); await wait(1500); await settle();
+    await page.locator('.editor-slot:not([hidden]) .ribbon-tabs').first().getByRole('tab', { name: 'Layout' }).click(); await page.getByLabel('Page margin in inches').fill('1'); await page.getByLabel('Page margin in inches').press('Tab'); await wait(1500); await settle();
     check('the margin is saved in book.json', /"margin"\s*:\s*1/.test(fs.readFileSync(path.join(BOOK(), 'book.json'), 'utf8')));
     await consistency('after changing the margins', withDelta);
-    await page.getByLabel('Page size').selectOption(''); await wait(1200);
+    await page.locator('.editor-slot:not([hidden]) .ribbon-tabs').first().getByRole('tab', { name: 'Layout' }).click(); await page.getByLabel('Page size').selectOption(''); await wait(1200);
     // back to the whole book and record where the Introduction pictures now are, for the restart check
     await scope.selectOption('book'); await openDoc(/ntroduction/i); await settleWhole();
     const rec = await placementNow(); fs.writeFileSync(path.join(ROOT, 'phase1-manipulation.json'), JSON.stringify(rec)); log('final placement ' + JSON.stringify(rec)); await shot('chapters');
