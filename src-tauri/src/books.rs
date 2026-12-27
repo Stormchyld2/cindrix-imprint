@@ -1,13 +1,13 @@
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::{Path, PathBuf, Component}, collections::HashSet};
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Debug)]
 #[serde(rename_all="camelCase")]
-struct Book { schema_version: u32, id: String, title: String, css: String, sections: Vec<Section>, #[serde(default)] layout: Option<serde_json::Value>, #[serde(default)] stylesheet: Option<serde_json::Value>, #[serde(default)] print: Option<serde_json::Value> }
-#[derive(Deserialize, Serialize)]
-struct Section { path: String, r#type: String, #[serde(default)] title: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] columns: Option<u8>, #[serde(default, skip_serializing_if = "Option::is_none")] start: Option<String> }
-#[derive(Serialize)]
-pub struct Loaded { book: Book, drafts: Vec<String>, stylesheet: String, root: String, manifest: String }
+pub struct Book { schema_version: u32, id: String, title: String, css: String, pub sections: Vec<Section>, #[serde(default)] layout: Option<serde_json::Value>, #[serde(default)] stylesheet: Option<serde_json::Value>, #[serde(default)] print: Option<serde_json::Value> }
+#[derive(Deserialize, Serialize, Debug)]
+pub struct Section { pub path: String, r#type: String, #[serde(default)] pub title: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] columns: Option<u8>, #[serde(default, skip_serializing_if = "Option::is_none")] start: Option<String> }
+#[derive(Serialize, Debug)]
+pub struct Loaded { pub book: Book, pub drafts: Vec<String>, pub stylesheet: String, pub root: String, pub manifest: String }
 
 fn resolve(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let path = Path::new(relative);
@@ -36,6 +36,7 @@ fn read_book(root: &Path) -> Result<Book, String> {
     }
     Ok(book)
 }
+pub fn load_book(root: &Path) -> Result<Loaded, String> { load(root) }
 fn load(root: &Path) -> Result<Loaded, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let book = read_book(&root)?;
