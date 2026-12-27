@@ -416,18 +416,36 @@ fn scan_library(parent: &Path) -> Result<Library,String> {
             }
             return;
         }
+        // A folder whose whole subtree holds no book is one candidate publication (however deeply its chapters are nested).
+        let (md, has_book) = subtree(dir, 0);
+        if !has_book {
+            if md > 0 && candidates.len() < 60 { candidates.push(Candidate { root: crate::manuscripts::display(dir), rel, md_files: md }); }
+            return;
+        }
         let Ok(rd) = fs::read_dir(dir) else { warnings.push(format!("{} cannot be read", crate::manuscripts::display(dir))); return };
-        let mut subdirs = vec![]; let mut md = 0usize;
+        let mut subdirs = vec![];
         for e in rd.flatten() {
             let Ok(ft) = e.file_type() else { continue };
             let name = e.file_name().to_string_lossy().to_string();
             if ft.is_symlink() || name.starts_with('.') || name.eq_ignore_ascii_case("node_modules") { continue; }
-            if ft.is_dir() { subdirs.push(e.path()); } else if ft.is_file() && crate::manuscripts::is_md(&name) { md += 1; }
+            if ft.is_dir() { subdirs.push(e.path()); }
         }
-        if md > 0 && candidates.len() < 60 { candidates.push(Candidate { root: crate::manuscripts::display(dir), rel, md_files: md }); }
         if depth >= LIBRARY_DEPTH { return; }
         subdirs.sort_by(|a, b| crate::manuscripts::natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
         for d in subdirs { if let Ok(c) = d.canonicalize() { if c.starts_with(parent) { visit(&c, parent, depth + 1, books, warnings, candidates, ids, scanned); } } }
+    }
+    /// (Markdown files, contains a book.json) anywhere below `dir`, skipping hidden folders, node_modules and links.
+    fn subtree(dir: &Path, depth: usize) -> (usize, bool) {
+        let (mut md, mut book) = (0usize, false);
+        let Ok(rd) = fs::read_dir(dir) else { return (0, false) };
+        for e in rd.flatten() {
+            let Ok(ft) = e.file_type() else { continue };
+            let name = e.file_name().to_string_lossy().to_string();
+            if ft.is_symlink() || name.starts_with('.') || name.eq_ignore_ascii_case("node_modules") { continue; }
+            if ft.is_dir() { if depth < 12 { let (m, b) = subtree(&e.path(), depth + 1); md += m; book |= b; } }
+            else if ft.is_file() { if name == "book.json" { book = true; } else if crate::manuscripts::is_md(&name) { md += 1; } }
+        }
+        (md, book)
     }
     visit(&parent, &parent, 0, &mut books, &mut warnings, &mut candidates, &mut ids, &mut scanned);
     books.sort_by(|a,b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
@@ -610,8 +628,8 @@ mod tests {
         let lib=scan_library(dir.path()).unwrap();
         assert_eq!(lib.books.len(),1); assert_eq!(lib.books[0].rel,"Projects/Fantasy/deep-book");
         let c:Vec<(String,usize)>=lib.candidates.iter().map(|c|(c.rel.clone(),c.md_files)).collect();
-        assert!(c.contains(&("Drafts/Part 1".to_string(),2))&&c.contains(&("".to_string(),1)),"{c:?}");
-        assert!(!c.iter().any(|(r,_)|r.starts_with("Projects")),"folders inside a book are not candidates");
+        assert_eq!(c,vec![("Drafts".to_string(),2)],"{c:?}");
+        assert!(!dir.path().join("loose.md").with_extension("x").exists());
         assert!(!dir.path().join("Drafts/book.json").exists()&&!dir.path().join("loose.md").with_extension("json").exists(),"scanning writes nothing");
     }
     #[test] fn publication_preset_has_twelve_unique_packages() {
