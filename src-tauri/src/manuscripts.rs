@@ -285,6 +285,8 @@ pub fn scan_manuscripts(path: String) -> Result<ScanReport, String> { scan_inner
 #[tauri::command]
 pub fn import_manuscript(root: String, picks: Vec<Pick>, title: String, author: String) -> Result<crate::books::Loaded, String> { import_inner(Path::new(&root), &picks, &title, &author) }
 #[tauri::command]
+pub fn open_book_at(root: String) -> Result<crate::books::Loaded, String> { crate::books::load_book(Path::new(&root)) }
+#[tauri::command]
 pub fn list_images(root: String) -> Result<Vec<String>, String> { list_images_inner(Path::new(&root)) }
 #[tauri::command]
 pub fn read_image(root: String, path: String) -> Result<Vec<u8>, String> { read_image_inner(Path::new(&root), &path) }

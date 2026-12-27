@@ -30,7 +30,10 @@
   type Book = {schemaVersion:number;id:string;title:string;css:string;sections:{path:string;type:string;title?:string|null;columns?:1|2|null;start?:'page'|'continuous'|null}[];layout?:unknown;stylesheet?:unknown;print?:unknown};
   type Loaded = {book:Book; drafts:string[]; stylesheet:string; root:string; manifest:string};
   type SaveResult = {path:string;bytes:number};
-  type Library = {root:string;books:{id:string;title:string;root:string}[];warnings:string[]};
+  type Library = {root:string;books:{id:string;title:string;root:string;rel:string}[];warnings:string[];candidates:{root:string;rel:string;mdFiles:number}[];foldersScanned:number};
+  type ScanImage = {src:string;resolved:string|null;status:'ok'|'missing'|'outside'|'remote'};
+  type ScanFile = {path:string;bytes:number;title:string;words:number;headings:string[];images:ScanImage[];overlaps:string[]};
+  type ScanReport = {root:string;native:boolean;suggestedTitle:string;files:ScanFile[];imageFiles:string[];unsupported:string[];skipped:string[];truncated:boolean};
   const rawSample = [title, chapter, reference];
 
   let book = $state<Book>(fixture as Book);
@@ -324,43 +327,85 @@
   // ---- books and library --------------------------------------------------------------------------------------
   async function createCollection() {
     if (busy || (dirty && !confirm('Discard unsaved changes?'))) return;
-    busy = true; say('');
-    try {
-      const result = await invoke<{library:Library;created:string[];errors:string[]} | null>('create_collection',{author:newAuthor,pageSize});
-      if (!result) return;
-      library = result.library;
-      say(result.created.length + ' of 12 publications created. ' + result.errors.join('; '), result.errors.length ? 'warn' : 'ok');
-      if (!result.errors.length) { creating = false; collectionMode = false; }
-    } catch(error) { say(String(error), 'error'); } finally { busy = false; }
+    const r = await viaDialog('Waiting for the folder dialog…', () => invoke<{library:Library;created:string[];errors:string[]} | null>('create_collection',{author:newAuthor,pageSize}));
+    const result = r?.value; if (!result) return;
+    library = result.library;
+    say(result.created.length + ' of 12 publications created. ' + result.errors.join('; '), result.errors.length ? 'warn' : 'ok');
+    if (!result.errors.length) { creating = false; collectionMode = false; }
   }
   async function createBook() {
     if (busy || !newTitle.trim() || (dirty && !confirm('Discard unsaved changes?'))) return;
-    busy = true; say('');
-    try {
-      const result = await invoke<Loaded | null>('create_book', {title:newTitle, author:newAuthor, template:newTemplate, pageSize});
-      if (!result) return;
-      adopt(result); creating = false; newTitle = ''; newAuthor = ''; say(`Book created in ${result.root}`, 'ok');
-    } catch (error) { say(String(error), 'error'); } finally { busy = false; }
+    const r = await viaDialog('Waiting for the folder dialog…', () => invoke<Loaded | null>('create_book', {title:newTitle, author:newAuthor, template:newTemplate, pageSize}));
+    const result = r?.value; if (!result) return;
+    adopt(result); creating = false; newTitle = ''; newAuthor = ''; say(`Book created in ${result.root}`, 'ok');
   }
   async function loadRemembered() {
     try { const result = await invoke<Library|null>('load_library'); libraryNote = ''; if (result) library = result; }
     catch (error) { libraryNote = String(error); }
   }
   function openLibrary() { view = 'library'; void loadRemembered(); }
+  // A native file dialog can open behind the window; the buttons stay locked only while it is awaited, and "Stop waiting" always frees them.
+  let dialogWait = $state(''), dialogToken = 0;
+  async function viaDialog<T>(what: string, run: () => Promise<T>): Promise<{ value: T } | null> {
+    const token = ++dialogToken; busy = true; dialogWait = what;
+    try { const value = await run(); return token === dialogToken ? { value } : null; }
+    catch (error) { if (token === dialogToken) say(String(error), 'error'); return null; }
+    finally { if (token === dialogToken) { busy = false; dialogWait = ''; } }
+  }
+  function stopWaiting() { dialogToken++; busy = false; dialogWait = ''; say('Stopped waiting for the dialog. If it is still open, it may be behind this window; close it.', 'warn'); }
+  let scanInfo = $state(''), scanning = $state(false);
+  const clock = () => new Date().toLocaleTimeString();
+  function describeLibrary(l: Library, before?: Library | null) {
+    const was = new Set((before?.books ?? []).map(b => b.root)), now = new Set(l.books.map(b => b.root));
+    const added = l.books.filter(b => !was.has(b.root)).length, removed = before ? [...was].filter(r => !now.has(r)).length : 0;
+    return `Scanned ${l.root} at ${clock()}: ${l.books.length} book${l.books.length === 1 ? '' : 's'} (${l.foldersScanned} folders checked)` + (before ? `; ${added} new, ${removed} no longer there` : '') + `; ${l.candidates.length} folder${l.candidates.length === 1 ? '' : 's'} with Markdown not imported yet.`;
+  }
   async function changeLibraryLocation() {
     if (busy) return;
-    busy = true;
-    try {
-      const result = await invoke<Library|null>('choose_library_location');
-      if (result) { library = result; libraryNote = ''; say(`${result.books.length} book${result.books.length===1?'':'s'} found in ${result.root}`, 'ok'); }
-    } catch (error) { say(String(error), 'error'); } finally { busy = false; }
+    const r = await viaDialog('Waiting for the folder dialog…', () => invoke<Library|null>('choose_library_location'));
+    if (r?.value) { library = r.value; libraryNote = ''; scanInfo = describeLibrary(r.value); say(scanInfo, 'ok'); }
   }
   async function refreshLibrary() {
     if (busy) return;
     if (!library) { await loadRemembered(); return; }
-    busy = true;
-    try { library = await invoke<Library>('refresh_library',{root:library.root}); libraryNote = ''; say(`${library.books.length} book${library.books.length===1?'':'s'} found.`, 'ok'); }
-    catch (error) { libraryNote = String(error); } finally { busy = false; }
+    busy = true; scanning = true; scanInfo = `Scanning ${library.root}…`;
+    try {
+      const [fresh] = await Promise.all([invoke<Library>('refresh_library',{root:library.root}), new Promise(r => setTimeout(r, 350))]);
+      scanInfo = describeLibrary(fresh, library); library = fresh; libraryNote = ''; say(scanInfo, 'ok');
+    } catch (error) { libraryNote = `The library could not be scanned: ${error}`; scanInfo = ''; } finally { busy = false; scanning = false; }
+  }
+  // ---- import an existing Markdown manuscript (files are never changed; Imprint adds only book.json and .imprint/book.css) ----
+  type Pick = { path: string; on: boolean; title: string };
+  let imp = $state<{ report: ScanReport; picks: Pick[]; title: string; author: string; only: string; working: boolean; note: string } | null>(null);
+  const parentDir = (p: string) => p.replace(/[\\/][^\\/]*$/, '');
+  async function startImport(path: string, only = '') {
+    if (busy || (dirty && !confirm('Discard unsaved changes?'))) return;
+    busy = true; say(`Scanning ${path}…`, 'info');
+    try {
+      const report = await invoke<ScanReport>('scan_manuscripts', { path });
+      if (report.native) { adopt(await invoke<Loaded>('open_book_at', { root: report.root })); say('This folder is already an Imprint book; it was opened as it is.', 'ok'); return; }
+      const picks = report.files.map(f => ({ path: f.path, title: f.title, on: only ? f.path === only : f.overlaps.length === 0 }));
+      imp = { report, picks, title: report.suggestedTitle, author: '', only, working: false, note: '' };
+      say(`${report.files.length} Markdown file${report.files.length === 1 ? '' : 's'} and ${report.imageFiles.length} picture${report.imageFiles.length === 1 ? '' : 's'} found. Nothing has been changed.`, 'ok');
+    } catch (error) { say(`The folder could not be scanned: ${error}`, 'error'); } finally { busy = false; }
+  }
+  async function importFolder() { if (busy) return; const r = await viaDialog('Waiting for the folder dialog…', () => invoke<string|null>('choose_manuscript_folder')); if (r?.value) await startImport(r.value); }
+  async function importFile() { if (busy) return; const r = await viaDialog('Waiting for the file dialog…', () => invoke<string|null>('choose_markdown_file')); if (r?.value) { const dir = parentDir(r.value), name = r.value.slice(dir.length + 1); await startImport(dir, name); } }
+  function movePick(i: number, d: number) { if (!imp) return; const j = i + d; if (j < 0 || j >= imp.picks.length) return; const a = imp.picks; [a[i], a[j]] = [a[j], a[i]]; }
+  const impFile = (path: string) => imp?.report.files.find(f => f.path === path);
+  const impIssues = $derived.by(() => {
+    if (!imp) return { missing: [] as string[], outside: [] as string[], remote: 0, consolidated: [] as string[] };
+    const on = imp.picks.filter(p => p.on), missing: string[] = [], outside: string[] = []; let remote = 0;
+    for (const p of on) for (const im of impFile(p.path)?.images ?? []) { if (im.status === 'missing') missing.push(`${p.path}: ${im.src}`); else if (im.status === 'outside') outside.push(`${p.path}: ${im.src}`); else if (im.status === 'remote') remote++; }
+    return { missing, outside, remote, consolidated: on.filter(p => (impFile(p.path)?.overlaps.length ?? 0) > 0).map(p => p.path) };
+  });
+  async function confirmImport() {
+    if (!imp || imp.working) return;
+    const picks = imp.picks.filter(p => p.on).map(p => ({ path: p.path, title: p.title.trim() || null }));
+    if (!picks.length) { imp.note = 'Select at least one Markdown file.'; return; }
+    imp.working = true; imp.note = '';
+    try { const loaded = await invoke<Loaded>('import_manuscript', { root: imp.report.root, picks, title: imp.title.trim() || imp.report.suggestedTitle, author: imp.author }); const n = picks.length; imp = null; adopt(loaded); say(`Imported ${n} Markdown file${n === 1 ? '' : 's'} from ${loaded.root}. Your files were not changed; Imprint added book.json and .imprint/book.css.`, 'ok'); }
+    catch (error) { if (imp) { imp.working = false; imp.note = String(error); } }
   }
   async function switchBook(bookRoot:string) {
     if (!library || !bookRoot || busy || bookRoot===root) { if(bookRoot===root) view='workspace'; return; }
@@ -371,12 +416,8 @@
   }
   async function openBook() {
     if (busy || (dirty && !confirm('Discard unsaved changes and open another book?'))) return;
-    busy = true; say('');
-    try {
-      const result = await invoke<Loaded | null>('open_book');
-      if (!result) return;
-      adopt(result);
-    } catch (error) { say(String(error), 'error'); } finally { busy = false; }
+    const r = await viaDialog('Waiting for the folder dialog…', () => invoke<Loaded | null>('open_book'));
+    if (r?.value) adopt(r.value);
   }
 
   // ---- chapters and sections ----------------------------------------------------------------------------------
@@ -973,13 +1014,50 @@ ${safe !== null ? `.pagedjs_page::after{content:"";position:absolute;inset:${saf
 {#snippet librarySection()}
       <div class="dashboard-heading"><h2>Publication library</h2><div class="toolbar"><button disabled={busy} onclick={changeLibraryLocation} title="Choose the folder that holds your books" aria-label="Select or change library location"><FolderOpen size={15}/> {library ? 'Change Library Location' : 'Select Library Location'}</button><button disabled={busy} onclick={refreshLibrary} title="Scan the library folder again" aria-label="Refresh library"><RefreshCw size={15}/> Refresh Library</button></div></div>
       {#if libraryNote}<p class="banner error" role="alert">{libraryNote}</p>{/if}
+      {#if dialogWait}<p class="banner warn" role="status">{dialogWait} It may have opened behind this window. <button onclick={stopWaiting}>Stop waiting</button></p>{/if}
+      {#if scanInfo}<p class="banner" role="status" data-testid="scan-info">{#if scanning}<RefreshCw size={14} class="spin"/>{/if} {scanInfo}</p>{/if}
       {#if library}
         <p class="muted">{library.root}</p>
-        <div class="book-grid">{#each library.books as entry (entry.root)}<button disabled={busy} onclick={()=>switchBook(entry.root)}><div class="book-cover"><BookOpen size={30}/><span>CINDRIX IMPRINT</span></div><strong>{entry.title}</strong><span>Book package <ChevronRight size={14}/></span></button>{/each}</div>
-        {#if !library.books.length}<p class="muted">No valid book packages were found in this folder.</p>{/if}
+        <div class="book-grid">{#each library.books as entry (entry.root)}<button disabled={busy} onclick={()=>switchBook(entry.root)}><div class="book-cover"><BookOpen size={30}/><span>CINDRIX IMPRINT</span></div><strong>{entry.title}</strong><span>{entry.rel || 'Book package'} <ChevronRight size={14}/></span></button>{/each}</div>
+        {#if !library.books.length && !library.candidates.length}<p class="muted">No Imprint books and no Markdown files were found in this folder.</p>{/if}
+        {#if library.candidates.length}
+          <h3 class="cand-h">Folders with Markdown that are not Imprint books yet</h3>
+          <p class="muted">Nothing is imported automatically and your files are never changed. Choose Import to select the chapters and review pictures first.</p>
+          <ul class="cand-list">{#each library.candidates as c (c.root)}<li><span><strong>{c.rel || '(library folder)'}</strong> <span class="muted">{c.mdFiles} Markdown file{c.mdFiles===1?'':'s'}</span></span><button disabled={busy} onclick={()=>startImport(c.root)}>Import…</button></li>{/each}</ul>
+        {/if}
         {#each library.warnings as warning}<p class="banner warn"><TriangleAlert size={14}/> {warning}</p>{/each}
       {:else}<div class="empty-library"><LibraryBig size={30}/><p>No library location is set. Select a folder that holds your books.</p><button onclick={changeLibraryLocation}>Select Library Location</button><button onclick={()=>view='workspace'}>Explore sample workspace</button></div>{/if}
 {/snippet}
+{#if imp}
+  <div class="modal-backdrop" role="presentation">
+    <div class="modal import" role="dialog" aria-modal="true" aria-label="Import manuscript">
+      <h3>Import an existing manuscript</h3>
+      <p class="muted">{imp.report.root}</p>
+      <p><strong>Your files are not changed.</strong> Imprint adds only <code>book.json</code> and <code>.imprint/book.css</code> to this folder. Chapters and pictures stay where they are.</p>
+      <div class="imp-meta"><label>Book title<input bind:value={imp.title} maxlength="160"></label><label>Author<input bind:value={imp.author}></label></div>
+      <p class="muted">{imp.picks.filter(p=>p.on).length} of {imp.picks.length} Markdown files selected, in reading order. Use the arrows to reorder. Unselected files are ignored.{#if imp.report.truncated} The folder is very large; only part of it was scanned.{/if}</p>
+      <ul class="imp-files">{#each imp.picks as pick, i (pick.path)}
+        {@const f = impFile(pick.path)}
+        <li class:off={!pick.on}>
+          <input type="checkbox" aria-label={`Include ${pick.path}`} bind:checked={pick.on}>
+          <div class="imp-main"><input class="imp-title" aria-label={`Title of ${pick.path}`} bind:value={pick.title}><span class="muted">{pick.path} · {f?.words ?? 0} words{#if f?.images.length} · {f.images.length} picture ref{f.images.length===1?'':'s'}{/if}</span>
+            {#if f?.overlaps.length}<span class="imp-warn">Looks like a consolidated manuscript: it repeats the chapter titles of {f.overlaps.length} other file{f.overlaps.length===1?'':'s'}. Selecting it together with them would duplicate that text.</span>{/if}</div>
+          <div class="imp-order"><button class="icon-btn" aria-label={`Move ${pick.path} up`} disabled={i===0} onclick={()=>movePick(i,-1)}><ArrowUp size={13}/></button><button class="icon-btn" aria-label={`Move ${pick.path} down`} disabled={i===imp.picks.length-1} onclick={()=>movePick(i,1)}><ArrowDown size={13}/></button></div>
+        </li>{/each}</ul>
+      <div class="imp-report" role="status">
+        <p>{imp.report.imageFiles.length} picture file{imp.report.imageFiles.length===1?'':'s'} found in the folder. References are resolved from the Markdown file that uses them.</p>
+        {#if impIssues.consolidated.length}<p class="banner warn"><TriangleAlert size={14}/> Selected consolidated file: {impIssues.consolidated.join(', ')}</p>{/if}
+        {#if impIssues.missing.length}<p class="banner warn"><TriangleAlert size={14}/> {impIssues.missing.length} picture reference{impIssues.missing.length===1?'':'s'} point to a file that was not found (shown as missing; the import still works): {impIssues.missing.slice(0,6).join('; ')}{impIssues.missing.length>6?'; …':''}</p>{/if}
+        {#if impIssues.outside.length}<p class="banner warn"><TriangleAlert size={14}/> {impIssues.outside.length} reference{impIssues.outside.length===1?'':'s'} point outside this folder and are not used: {impIssues.outside.slice(0,4).join('; ')}</p>{/if}
+        {#if impIssues.remote}<p class="muted">{impIssues.remote} web picture reference{impIssues.remote===1?'':'s'} are left as they are (Imprint works offline).</p>{/if}
+        {#if imp.report.unsupported.length}<p class="muted">Not imported (not Markdown): {imp.report.unsupported.slice(0,8).join(', ')}{imp.report.unsupported.length>8?`, and ${imp.report.unsupported.length-8} more`:''}</p>{/if}
+        {#if imp.report.skipped.length}<p class="muted">Skipped: {imp.report.skipped.slice(0,4).join('; ')}</p>{/if}
+      </div>
+      {#if imp.note}<p class="banner error" role="alert">{imp.note}</p>{/if}
+      <div class="toolbar"><button disabled={imp.working} onclick={()=>imp=null}>Cancel</button><button class="primary" disabled={imp.working || !imp.picks.some(p=>p.on)} onclick={confirmImport}>{imp.working?'Importing…':'Import and open'}</button></div>
+    </div>
+  </div>
+{/if}
 {#if view==='library'}
   <main class="dashboard"><div class="dashboard-inner"><div class="eyebrow">YOUR BOOKS</div><h1>Library</h1>{@render librarySection()}</div></main>
 {:else if view==='dashboard'}
@@ -993,7 +1071,10 @@ ${safe !== null ? `.pagedjs_page::after{content:"";position:absolute;inset:${saf
         <button disabled={busy} onclick={()=>{collectionMode=true;creating=true;}}><LibraryBig size={26}/><strong>New collection</strong><span>Create a sample series of 12 books</span></button>
         <button disabled={busy} onclick={openBook}><FolderOpen size={26}/><strong>Open book</strong><span>Continue an existing book package</span></button>
         <button disabled={busy} onclick={openLibrary}><BookOpen size={26}/><strong>Open Library</strong><span>Show the books in your library</span></button>
+        <button disabled={busy} onclick={importFolder}><FolderOpen size={26}/><strong>Import manuscript folder</strong><span>Use Markdown chapters and pictures where they already are</span></button>
+        <button disabled={busy} onclick={importFile}><FilePlus size={26}/><strong>Open Markdown file</strong><span>Open a single .md file from any folder</span></button>
       </div>
+      {#if dialogWait}<p class="banner warn" role="status">{dialogWait} It may have opened behind this window. <button onclick={stopWaiting}>Stop waiting</button></p>{/if}
       {@render librarySection()}
     </div>
   </main>

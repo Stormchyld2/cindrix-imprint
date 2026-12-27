@@ -74,6 +74,7 @@ pub fn run() {
             manuscripts::choose_markdown_file,
             manuscripts::scan_manuscripts,
             manuscripts::import_manuscript,
+            manuscripts::open_book_at,
             manuscripts::list_images,
             manuscripts::read_image,
             pdf_export::pdf_export_cancel,
