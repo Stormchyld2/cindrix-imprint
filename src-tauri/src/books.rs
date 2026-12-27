@@ -449,7 +449,7 @@ fn scan_library(parent: &Path) -> Result<Library,String> {
     }
     visit(&parent, &parent, 0, &mut books, &mut warnings, &mut candidates, &mut ids, &mut scanned);
     books.sort_by(|a,b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
-    Ok(Library { root: parent.to_str().ok_or("Non-UTF8 library root")?.into(), books, warnings, candidates, folders_scanned: scanned })
+    Ok(Library { root: crate::manuscripts::display(&parent), books, warnings, candidates, folders_scanned: scanned })
 }
 #[tauri::command]
 pub async fn open_library(window: tauri::WebviewWindow) -> Result<Option<Library>,String> {

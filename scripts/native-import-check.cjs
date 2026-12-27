@@ -27,7 +27,7 @@ const out = []; const log = (m) => { out.push(m); console.log(m); };
   const hashes = (dir) => { const h = {}; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else h[path.relative(dir, p).replace(/\\/g, '/')] = crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex'); } }; walk(dir); return h; };
   const N = 'Spaced Ünï Novel';
   // ---- fixture: an existing publication the way an author keeps it (no book.json, arbitrary names, mixed depths)
-  put(`${N}/Part 1/chapter 1.md`, '# The Beginning\n\nIt began in the rain.\n\n![Map](../art/map.png)\n\n![Local](pics/local one.png)\n');
+  put(`${N}/Part 1/chapter 1.md`, '# The Beginning\n\nIt began in the rain.\n\n![Map](../art/map.png)\n\n![Local](<pics/local one.png>)\n');
   put(`${N}/Part 1/chapter 2.md`, '# The Middle\r\n\r\nThings happened.\r\n\r\n![Gone](gone.png)\r\n');
   put(`${N}/Part 1/chapter 10.md`, '# The End\n\nIt ended.\n');
   put(`${N}/Part 2/intro.md`, '# Intro to Part Two\n\nBack again.\n\n![Deep](../art/map.png)\n');
