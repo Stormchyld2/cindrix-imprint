@@ -27,7 +27,7 @@ let all = true; const ok = (c, m) => { console.log(c ? 'PASS' : 'FAIL', m); all 
     const same = (x, y) => x.length === y.length && x.every((v, i) => v === y[i]);
     window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (cmd, a) => { window.__calls.push(cmd); switch (cmd) {
       case 'open_book': return { book, drafts: [doc], stylesheet: '@page{size:letter;margin:0.75in}body{font:11pt/1.35 serif}', root: '/b', manifest: '{}' };
-      case 'get_settings': return settings; case 'artwork_list': return info(files); case 'read_artwork': return files[a.path]; case 'artwork_meta_read': return a.root ? { ...meta } : {};
+      case 'get_settings': return settings; case 'artwork_list': return info(files); case 'read_artwork': case 'read_image': return files[a.path]; case 'artwork_meta_read': return a.root ? { ...meta } : {};
       case 'artwork_meta_write': Object.assign(meta, a.categories); for (const k of Object.keys(meta)) if (!a.categories[k]) delete meta[k]; return null;
       case 'artwork_import': { const dup = Object.entries(files).find(([, v]) => same(v, a.bytes)); if (dup) return { path: dup[0], duplicate: true }; let n = 'artwork/' + a.name; while (files[n]) n = n.replace(/(-\d+)?(\.\w+)$/, (m, d, e) => '-' + ((d ? -d : 0) + 1) + e); files[n] = a.bytes; return { path: n, duplicate: false }; }
       case 'shared_artwork_list': return info(shared); case 'shared_artwork_read': return shared[a.path];

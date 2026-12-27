@@ -20,6 +20,7 @@
   import { tick, untrack } from 'svelte';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import { normalizeDoc, decodePath, isLocalRef } from './lib/image-resolve';
   import { artworkRefs, mimeFor, toDataUrl, pdfFileName, describeOutcome, describePrint, type ExportOutcome } from './lib/pdf-export';
   import { buildDocx } from './lib/docx-export';
   import { BUILT_IN_PROFILES, DEFAULT_PRINT, parsePrintSettings, profileById, effectiveProfile, evaluate, readiness, type Finding, type PrintSettings, type PrinterProfile } from './lib/print-profiles';
@@ -443,17 +444,22 @@
   let cssEditor = $state<SourceEditor | undefined>();
   const loadingImages = new Set<string>();
   const rootRelative = (p:string) => p.replace(/^(\.\.?\/)+/, '');
+  // Every picture file in the publication folder (any folder name). Documents refer to pictures relative to themselves, so each is normalised in memory (the Markdown on disk is untouched).
+  let imageIndex = $state<Set<string>>(new Set());
+  const docText = (i: number) => normalizeDoc(drafts[i] ?? '', book.sections[i]?.path ?? '', imageIndex);
+  const isBookPicture = (p: string) => /^artwork\//.test(p) || imageIndex.has(decodePath(p));
+  const refsOf = (i: number) => artworkRefs(docText(i), isBookPicture);
   // Sample artwork for the bundled sample workspace (no book folder): lets the Artwork Library and the picture tools be tried and tested.
   const svgArt = (a:string,b:string,label:string) => `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="600" height="400" fill="url(#g)"/><circle cx="300" cy="200" r="90" fill="none" stroke="#fff" stroke-width="10"/><path d="M0 400L220 250L360 340L600 160V400Z" fill="#fff" fill-opacity=".25"/><title>${label}</title></svg>`;
   const SAMPLE_ART: Record<string,string> = { 'artwork/sample-banner.svg': svgArt('#3d5f80','#a9c1d9','Sample banner'), 'artwork/sample-badge.svg': svgArt('#7a5c1e','#e0c98a','Sample badge') };
   const sampleUrls: Record<string,string> = {}; // plain cache: filling it during rendering is allowed
   function resolveImage(path:string) {
-    const key = rootRelative(path);
+    const key = decodePath(rootRelative(path));
     if (imageUrls[key]) return imageUrls[key];
     if (!root && SAMPLE_ART[key]) return (sampleUrls[key] ??= URL.createObjectURL(new Blob([SAMPLE_ART[key]], { type: 'image/svg+xml' })));
-    if (root && !loadingImages.has(key) && key.startsWith('artwork/')) {
+    if (root && !loadingImages.has(key) && (key.startsWith('artwork/') || imageIndex.has(key))) {
       loadingImages.add(key);
-      invoke<number[]>('read_artwork', { root, path: key }).then(bytes => {
+      invoke<number[]>('read_image', { root, path: key }).then(bytes => {
         const ext = key.split('.').at(-1)!.toLowerCase();
         const type = ext === 'svg' ? 'image/svg+xml' : `image/${ext === 'jpg' ? 'jpeg' : ext}`;
         imageUrls[key] = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type }));
@@ -464,7 +470,8 @@
   type Info = { path: string; size: number; modified: number };
   const toItem = (i: Info, scope: 'book'|'shared', cats: Record<string,string>): ArtItem => ({ path: i.path, name: i.path.split('/').at(-1) ?? i.path, size: i.size, modified: i.modified, category: cats[i.path] ?? '', scope });
   async function loadArtwork() {
-    if (!root) { artItems = Object.entries(SAMPLE_ART).map(([path, svg]) => toItem({ path, size: svg.length, modified: 0 }, 'book', {})); sharedItems = []; return; }
+    if (!root) { imageIndex = new Set(); artItems = Object.entries(SAMPLE_ART).map(([path, svg]) => toItem({ path, size: svg.length, modified: 0 }, 'book', {})); sharedItems = []; return; }
+    try { imageIndex = new Set(await invoke<string[]>('list_images', { root })); } catch { imageIndex = new Set(); }
     try {
       const [list, cats] = await Promise.all([invoke<Info[]>('artwork_list', { root }), invoke<Record<string,string>>('artwork_meta_read', { root }).catch(() => ({}))]);
       artItems = list.map(i => toItem(i, 'book', cats)); artNote = ''; artLoaded = true;
@@ -480,11 +487,11 @@
   const artUsage = $derived.by(() => {
     const out: Record<string, Usage> = {};
     book.sections.forEach((s, i) => {
-      for (const m of (drafts[i] ?? '').matchAll(IMAGE_RE)) { const u = out[m[2]] ?? (out[m[2]] = { count: 0, docs: [] }); u.count++; const name = s.title || s.path.split('/').at(-1) || s.path; if (!u.docs.includes(name)) u.docs.push(name); }
+      for (const m of docText(i).matchAll(IMAGE_RE)) { const u = out[m[2]] ?? (out[m[2]] = { count: 0, docs: [] }); u.count++; const name = s.title || s.path.split('/').at(-1) || s.path; if (!u.docs.includes(name)) u.docs.push(name); }
     });
     return out;
   });
-  const artMissing = $derived(root ? Object.keys(artUsage).filter(p => p.startsWith('artwork/') && !artItems.some(i => i.path === p)) : []);
+  const artMissing = $derived(root ? Object.keys(artUsage).filter(p => isLocalRef(p) && !(/^artwork\//.test(p) ? artItems.some(i => i.path === p) : imageIndex.has(decodePath(p))) && (artLoaded || p.startsWith('artwork/'))) : []);
   const sharedUrls: Record<string,string> = {}; let sharedTick = $state(0); // plain cache + a counter so thumbnails appear when loaded
   function artThumb(i: ArtItem): string {
     if (i.scope === 'book') return resolveImage(i.path);
@@ -537,7 +544,7 @@
   async function clearSharedFolder() { try { appSettings = await invoke('save_app_settings', { patch: { sharedArtworkDir: null } }); setArtPrefs({ scope: 'book' }); await loadArtwork(); say('Shared Artwork Library cleared. Publications keep their own artwork.', 'ok'); } catch (error) { say(String(error), 'error'); } }
   $effect(() => { void root; imageUrls = {}; loadingImages.clear(); void loadArtwork(); });
   function previewCss(bleed = 0) { return buildPreviewCss(layout, sectionLayouts, stylesheet, baseCss + '\n', bleed && printGeom ? { ...printGeom, bleed } : printGeom); }
-  function sectionHtml(i: number) { return `<section data-doc="${i}" class="${sectionClass(layout, sectionLayouts[i])}">${renderDocument(drafts[i] ?? '', resolveImage)}</section>`; }
+  function sectionHtml(i: number) { return `<section data-doc="${i}" class="${sectionClass(layout, sectionLayouts[i])}">${renderDocument(docText(i), resolveImage)}</section>`; }
   function bookBody() { return book.sections.map((_, i) => sectionHtml(i)).join('\n'); }
   // ---- chapter-scoped working preview -------------------------------------------------------------------------
   // A document that starts on a new page begins a "unit"; units paginate independently, so one unit can be laid out alone and
@@ -806,16 +813,16 @@
       if (!chosen) { say('PDF export cancelled; nothing was written.', 'info'); return; }
       exporting = { stage: 'prepare', text: 'Collecting pictures…' };
       stop = await listen<{ stage: string; message: string }>('pdf-export-progress', (e) => { if (exporting) exporting = { stage: e.payload.stage, text: e.payload.message }; }).catch(() => undefined);
-      const refs = [...new Set(indexes.flatMap(i => artworkRefs(drafts[i] ?? '')))], urls = new Map<string, string>(), missing: string[] = [];
+      const refs = [...new Set(indexes.flatMap(i => refsOf(i)))], urls = new Map<string, string>(), missing: string[] = [];
       await Promise.all(refs.map(async (ref) => {
         try {
           if (!root && SAMPLE_ART[ref]) { urls.set(ref, `data:image/svg+xml;charset=utf-8,${encodeURIComponent(SAMPLE_ART[ref])}`); return; }
           if (!root) throw new Error('no book folder');
-          urls.set(ref, toDataUrl(await invoke<number[]>('read_artwork', { root, path: ref }), mimeFor(ref)));
+          urls.set(ref, toDataUrl(await invoke<number[]>('read_image', { root, path: decodePath(ref) }), mimeFor(ref)));
         } catch { missing.push(ref); }
       }));
       const resolve = (p: string) => urls.get(rootRelative(p)) ?? '';
-      const body = indexes.map(i => `<section data-doc="${i}" class="${sectionClass(layout, sectionLayouts[i])}">${renderDocument(drafts[i] ?? '', resolve)}</section>`).join('\n');
+      const body = indexes.map(i => `<section data-doc="${i}" class="${sectionClass(layout, sectionLayouts[i])}">${renderDocument(docText(i), resolve)}</section>`).join('\n');
       if (exporting) exporting = { stage: 'layout', text: 'Laying out every page…' };
       const bleed = printMode ? (printProfile.bleed ?? 0) : 0, edge = bleed, inner = printProfile.bleedGutter ? bleed : 0;
       const printReq = printMode ? { renderedBleedIn: bleed, topIn: edge, bottomIn: edge, outsideIn: edge, insideIn: inner, firstPageRecto: true } : null;
@@ -843,8 +850,8 @@
   function printSituation() {
     const size = layout.pageSize ? PAGE_SIZES[layout.pageSize] : PAGE_SIZES.letter, m = layout.margin ?? 0.75;
     const known = /Book: (\d+) pages/.exec(bookNote)?.[1] ?? (scopeNote === '' ? /^(\d+) page/.exec(pageInfo)?.[1] : undefined);
-    const measured = measureArtwork(), refs = [...new Set(book.sections.flatMap((_, i) => artworkRefs(drafts[i] ?? '')))];
-    const missing = root && artItems.length >= 0 && artLoaded ? refs.filter(r => !artItems.some(a => a.path === r)) : [];
+    const measured = measureArtwork(), refs = [...new Set(book.sections.flatMap((_, i) => refsOf(i)))];
+    const missing = root && artItems.length >= 0 && artLoaded ? refs.filter(r => !artItems.some(a => a.path === r) && !imageIndex.has(decodePath(r))) : [];
     return { pages: known ? Number(known) : null, trimW: print.trimW ?? size.w, trimH: print.trimH ?? size.h, inside: print.inside ?? m, outside: print.outside ?? m, top: m, bottom: layout.margin !== null ? m : 0.85, bleed: printProfile.bleed,
       artwork: [...measured.values(), ...missing.map(path => ({ path, widthPx: 0, heightPx: 0, placedWIn: 1, placedHIn: 1, missing: true }))], fonts: [], blankPages: [] };
   }
@@ -896,12 +903,12 @@ ${safe !== null ? `.pagedjs_page::after{content:"";position:absolute;inset:${saf
       catch (error) { say(`The save dialog failed: ${error}`, 'error'); return; }
       if (!chosen) { say('Word export cancelled; nothing was written.', 'info'); return; }
       exporting = { kind: 'word', stage: 'prepare', text: 'Collecting pictures…' };
-      const refs = [...new Set(indexes.flatMap(i => artworkRefs(drafts[i] ?? '')))], images: Record<string, { bytes: Uint8Array; mime: string }> = {};
-      await Promise.all(refs.map(async (ref) => { try { if (root) images[ref] = { bytes: Uint8Array.from(await invoke<number[]>('read_artwork', { root, path: ref })), mime: mimeFor(ref) }; } catch { /* reported as a warning by the exporter */ } }));
+      const refs = [...new Set(indexes.flatMap(i => refsOf(i)))], images: Record<string, { bytes: Uint8Array; mime: string }> = {};
+      await Promise.all(refs.map(async (ref) => { try { if (root) images[ref] = { bytes: Uint8Array.from(await invoke<number[]>('read_image', { root, path: decodePath(ref) })), mime: mimeFor(ref) }; } catch { /* reported as a warning by the exporter */ } }));
       if (wordCancelled) { say('Word export cancelled; no file was written or changed.', 'info'); return; }
       if (exporting) exporting = { kind: 'word', stage: 'build', text: 'Building the Word document…' };
       await new Promise(r => setTimeout(r, 30));
-      const result = await buildDocx({ title: book.title, sections: indexes.map(i => ({ title: docName(i), type: book.sections[i].type, markdown: drafts[i] ?? '', columns: sectionLayouts[i].columns, start: sectionLayouts[i].start })), layout, images, includeToc: wordToc, geometry: wordGeometry() });
+      const result = await buildDocx({ title: book.title, sections: indexes.map(i => ({ title: docName(i), type: book.sections[i].type, markdown: docText(i), columns: sectionLayouts[i].columns, start: sectionLayouts[i].start })), layout, images, includeToc: wordToc, geometry: wordGeometry() });
       if (wordCancelled) { say('Word export cancelled; no file was written or changed.', 'info'); return; }
       if (exporting) exporting = { kind: 'word', stage: 'finish', text: 'Saving the file…' };
       const out = await invoke<{ path: string; bytes: number }>('docx_write', result.bytes, { headers: { 'x-dest': encodeURIComponent(chosen.path), 'x-overwrite': chosen.existed ? '1' : '0' } });

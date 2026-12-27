@@ -2,11 +2,11 @@
 // (see src/preview/export.ts); the app only gathers the publication text and its pictures and hands them over.
 
 /** Every `artwork/...` picture the Markdown refers to (image syntax and HTML `src`), without duplicates. */
-export function artworkRefs(markdown: string): string[] {
+export function artworkRefs(markdown: string, accept: (path: string) => boolean = (p) => /^artwork\//.test(p)): string[] {
   const found = new Set<string>();
   for (const m of markdown.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)/g)) found.add(m[1]);
   for (const m of markdown.matchAll(/\bsrc\s*=\s*["']([^"']+)["']/g)) found.add(m[1]);
-  return [...found].map((p) => p.replace(/^(\.\.?\/)+/, '')).filter((p) => /^artwork\//.test(p));
+  return [...found].map((p) => p.replace(/^(\.\.?\/)+/, '')).filter(accept);
 }
 
 export function mimeFor(path: string): string {

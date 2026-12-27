@@ -15,7 +15,7 @@ const { png, SIZES, manuscript, CSS, verifyPdf } = require('./lib-pdf-fixture.cj
       window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (cmd, args) => { window.__calls.push(cmd);
         switch (cmd) { case 'open_book': return { book, drafts: m.drafts, stylesheet: CSS, root: '/b', manifest: '{}' };
           case 'artwork_list': case 'list_artwork': case 'external_changes': return [];
-          case 'read_artwork': return args.path === 'artwork/fig.png' ? art : (() => { throw 'missing'; })();
+          case 'read_artwork': case 'read_image': return args.path === 'artwork/fig.png' ? art : (() => { throw 'missing'; })();
           case 'pdf_export_choose': return window.__choose === undefined ? { path: 'C:/out/Export Test.pdf', existed: false } : window.__choose;
           case 'pdf_export_run': window.__req = args.request; if (window.__runError) throw window.__runError; return window.__runResult || { cancelled: false, path: args.request.dest, pages: 1, bytes: 1000, widthIn: 8.5, heightIn: 11, layoutMs: 1, writeMs: 1 };
           default: return null; } } };
@@ -46,7 +46,7 @@ const { png, SIZES, manuscript, CSS, verifyPdf } = require('./lib-pdf-fixture.cj
   // UI behaviours: cancelled dialog, failure messages, overwrite flag
   const page = await b.newPage({ viewport: { width: 1700, height: 1000 } }); page.on('pageerror', (e) => errs.push(String(e)));
   await page.addInitScript(({ m, CSS }) => { const book = { schemaVersion: 1, id: 't', title: 'Export Test', css: 'book.css', layout: { columns: 1, columnGap: '0.3in', columnRule: false, chapterStart: 'page' }, sections: m.sections }; window.__calls = []; window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
-    window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (cmd, args) => { window.__calls.push(cmd); switch (cmd) { case 'open_book': return { book, drafts: m.drafts, stylesheet: CSS, root: '/b', manifest: '{}' }; case 'artwork_list': case 'list_artwork': case 'external_changes': return []; case 'read_artwork': throw 'missing';
+    window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (cmd, args) => { window.__calls.push(cmd); switch (cmd) { case 'open_book': return { book, drafts: m.drafts, stylesheet: CSS, root: '/b', manifest: '{}' }; case 'artwork_list': case 'list_artwork': case 'external_changes': return []; case 'read_artwork': case 'read_image': throw 'missing';
       case 'pdf_export_choose': return window.__choose === undefined ? { path: 'C:/o/x.pdf', existed: false } : window.__choose; case 'pdf_export_run': window.__req = args.request; if (window.__runError) throw window.__runError; return window.__runResult || { cancelled: false, path: args.request.dest, pages: 5, bytes: 4096, widthIn: 8.5, heightIn: 11, layoutMs: 1, writeMs: 1 }; default: return null; } } }; }, { m, CSS });
   await page.goto('http://127.0.0.1:4173/'); await page.getByRole('button', { name: /Open book/ }).first().click(); await page.waitForTimeout(1500);
   const text = () => page.evaluate(() => document.body.innerText); const exp = () => page.getByRole('button', { name: 'Export PDF' }).first().click();

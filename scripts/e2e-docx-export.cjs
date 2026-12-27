@@ -14,7 +14,7 @@ const { png, manuscript, CSS } = require('./lib-pdf-fixture.cjs');
     window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (cmd, args, opts) => { window.__calls.push(cmd);
       switch (cmd) { case 'open_book': return { book, drafts: m.drafts, stylesheet: CSS, root: '/b', manifest: '{}' };
         case 'artwork_list': case 'list_artwork': case 'external_changes': return [];
-        case 'read_artwork': return args.path === 'artwork/fig.png' ? art : (() => { throw 'missing'; })();
+        case 'read_artwork': case 'read_image': return args.path === 'artwork/fig.png' ? art : (() => { throw 'missing'; })();
         case 'docx_choose': return window.__choose === undefined ? { path: 'C:/out/Export Test.docx', existed: false } : window.__choose;
         case 'docx_write': if (window.__writeError) throw window.__writeError; window.__bytes = Array.from(args); window.__hdr = opts && opts.headers; return { path: decodeURIComponent(opts.headers['x-dest']), bytes: args.length };
         default: return null; } } };

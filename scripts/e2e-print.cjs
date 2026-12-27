@@ -11,7 +11,7 @@ let fails = 0; const ok = (c, m, x = '') => { console.log((c ? 'PASS ' : 'FAIL '
     window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (cmd, args) => { window.__calls.push(cmd);
       switch (cmd) { case 'open_book': return { book, drafts: m.drafts, stylesheet: CSS, root: '/b', manifest: '{}' };
         case 'artwork_list': case 'list_artwork': case 'external_changes': return [{ path: 'artwork/fig.png', size: 1000, modified: 1 }];
-        case 'read_artwork': return args.path === 'artwork/fig.png' ? art : (() => { throw 'missing'; })();
+        case 'read_artwork': case 'read_image': return args.path === 'artwork/fig.png' ? art : (() => { throw 'missing'; })();
         case 'update_manifest': window.__patches.push(args.patch); book = { ...book, ...(args.patch.print ? { print: args.patch.print } : {}) }; return { book, manifest: JSON.stringify(book) };
         case 'pdf_export_choose': return { path: 'C:/out/book.pdf', existed: false };
         case 'pdf_export_run': window.__run = args.request; return { cancelled: false, path: 'C:/out/book.pdf', pages: 3, bytes: 5000, widthIn: 6.25, heightIn: 9.25, layoutMs: 1, writeMs: 1, print: { boxes: true } };
