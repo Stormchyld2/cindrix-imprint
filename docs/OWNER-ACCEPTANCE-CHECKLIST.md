@@ -55,6 +55,14 @@ Setup: extract the `cindrix-imprint-windows-portable` artifact, run `cindrix-imp
 - [ ] Production portable build: export a PDF from the unpacked portable folder (the CI check drives the same steps, but only you can sign off).
 - [ ] Licensing: the five unmodified MPL-2.0 crates (approved 2026-12-26) need their licence text and source-availability notice with any distribution; confirm the notices folder before release.
 
+## 5c. Existing manuscripts and library (IMP-007, new)
+- [ ] Dashboard > Import manuscript folder: choose your own existing Markdown publication folder (any folder names, chapters in sub-folders, artwork anywhere). Chapters are listed in reading order; a consolidated manuscript is flagged and unselected; missing pictures are listed but do not block.
+- [ ] Import and open: your pictures appear in the preview, the Artwork Library lists them, and PDF and Word export include them. In File Explorer, your chapters and artwork are unchanged (only `book.json` and `.imprint\book.css` were added).
+- [ ] Dashboard > Open Markdown file: pick one .md file; only that file is selected.
+- [ ] Library: Refresh Library shows a "Scanned ... " line every time; add a new manuscript folder in Explorer and refresh: it appears under "Folders with Markdown that are not Imprint books yet".
+- [ ] Library: Change Library Location works from the Library screen as well as the Dashboard; if a dialog opens behind the window, "Stop waiting" frees the app. Dashboard cards keep working without a restart.
+- [ ] Open a book made by Imprint itself (native package): unchanged.
+
 ## 6. Stylesheets and settings
 - [ ] Settings: stylesheet folder, library folder, shared artwork folder. Choosing a stylesheet changes the preview.
 - [ ] Publishing center: Validate book reports a clean package.

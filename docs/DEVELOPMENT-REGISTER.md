@@ -139,3 +139,6 @@ Baseline 0afbba3 on PR 1 (unmerged). Detail, method and matrix: `docs/REMEDIATIO
 | PR 1 mergeability | Conflict with main resolved 2026-12-26 by merge eb3189b keeping the superset workflow; automatic PR checks verified (run 51893257113). PR remains unmerged |
 | Independent verification (Atlas), manual Windows acceptance (Jay) | Not done |
 | RP02-IV-01 (Atlas): restart phase re-seeded library/shared settings | Resolved in the validation build (d80c30e, f1f9a9b); rerun passed; awaiting Atlas's re-check |
+
+### IMP-007 — manuscript discovery and import (2026-12-27, branch feature/pdf-export, PR 2 unmerged)
+Detail: `docs/MANUSCRIPT-IMPORT.md`. Implemented: read-only recursive discovery, import that adds only `book.json` and `.imprint/book.css`, per-document relative picture resolution (preview, PDF, Word, print readiness), nested library scan with not-yet-imported folders, visible refresh/scan reports, dialogs parented to the window with "Stop waiting". Self-verified: cargo (47), vitest (105), Chromium (mocked), native Windows run recorded in the development log. Not independently verified; not owner accepted. Open: owner acceptance with the owner's own publication folder; native folder/file dialogs are not script-drivable.
