@@ -1,5 +1,10 @@
 mod artwork;
 mod books;
+mod pdf_export;
+mod docx_export;
+mod manuscripts;
+mod page_boxes;
+mod print_export;
 mod workspace;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +24,7 @@ fn exit_app(app: tauri::AppHandle) { app.exit(0); }
 pub fn run() {
     tauri::Builder::default()
         .manage(UnsavedChanges::default())
+        .manage(pdf_export::ExportState::default())
         .setup(|app| {
             #[cfg(all(windows, feature = "cdp-validation"))]
             {
@@ -60,6 +66,20 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             set_unsaved,
             exit_app,
+            docx_export::docx_choose,
+            docx_export::docx_write,
+            pdf_export::pdf_export_choose,
+            pdf_export::pdf_export_run,
+            manuscripts::choose_manuscript_folder,
+            manuscripts::choose_markdown_file,
+            manuscripts::scan_manuscripts,
+            manuscripts::import_manuscript,
+            manuscripts::open_book_at,
+            manuscripts::list_images,
+            manuscripts::read_image,
+            pdf_export::pdf_export_cancel,
+            pdf_export::pdf_export_take_job,
+            pdf_export::pdf_export_report,
             books::open_book,
             books::import_image,
             books::list_artwork,

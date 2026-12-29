@@ -32,8 +32,8 @@ One high finding: `pdfjs-dist` 5.7.284 (GHSA-hq66-cqwq-w95j, arbitrary script ex
 
 ## Known limitations
 - `\pagebreak` / `\column` no longer need blank lines around them (Remediation Package 02): the line becomes an HTML comment block that ends a paragraph or list item by itself. The Insert menu still adds blank lines, which is harmless.
-- A `\column` placed while already in the last column of a page does not move to the next page (not fixed).
+- (Superseded by owner decision 2, Remediation Package 01) A `\column` in the last column of a page now moves to column one of the next page; native-checked.
 - Panel-width and startup restore of `workspace.json` are verified only in mocked Chromium.
 - Draft export and folder pickers are verified only with mocked dialogs.
-- GM-only styling is presentation, not security. No TOC, cover pages, footnotes, PDF export or `{.class}` injection.
+- GM-only styling is presentation, not security. No TOC, cover pages, footnotes or `{.class}` injection (not in the approved first scope). PDF export was added later on `feature/pdf-export`; see `docs/PDF-EXPORT.md`.
 - Nothing is owner-accepted; Windows acceptance needs the owner's run.

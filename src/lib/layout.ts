@@ -70,15 +70,24 @@ export function hoistBodyColumns(css: string): string {
   return moved.length ? `${out}\n.pagedjs_page_content > div { ${moved.join('; ')}; column-fill: auto; }\n` : out;
 }
 /** Page size and margin chosen in the Layout controls. It goes last so it wins over the stylesheet's own @page rule. */
-export function geometryCss(layout: Layout): string {
+export interface TrimGeometry { trimW: number | null; trimH: number | null; inside: number | null; outside: number | null; /** Bleed in inches added on every side for a print export; the pages are cropped by page boxes afterwards. */ bleed?: number }
+export function geometryCss(layout: Layout, print?: TrimGeometry | null): string {
   const size = layout.pageSize ? PAGE_SIZES[layout.pageSize] : null;
-  if (!size && layout.margin === null) return '';
+  const trim = print?.trimW && print?.trimH ? { w: print.trimW, h: print.trimH, css: `${print.trimW}in ${print.trimH}in` } : size;
+  const mirrored = print?.inside != null || print?.outside != null;
+  const b = trim && print?.bleed && print.bleed > 0 ? print.bleed : 0;
+  if (!trim && layout.margin === null && !mirrored) return '';
   const m = layout.margin;
-  const contentH = size ? `${(size.h - (m ?? 0.75) * 2).toFixed(3)}in` : '';
-  return `\n/* Imprint page geometry */\n@page { ${size ? `size: ${size.css}; ` : ''}${m !== null ? `margin: ${m}in; ` : ''}}\n${contentH ? `:root { --page-content-h: ${contentH}; }\n` : ''}`;
+  const contentH = trim ? `${(trim.h - (m ?? 0.75) * 2).toFixed(3)}in` : '';
+  const pageSize = trim ? (b ? `${(trim.w + 2 * b).toFixed(4)}in ${(trim.h + 2 * b).toFixed(4)}in` : trim.css) : '';
+  // Inside and outside margins come from the printer profile: odd (right-hand) pages have the inside margin on the left, even pages on the right.
+  // With bleed, every margin grows by the bleed so the text block stays where it is relative to the trim edge.
+  const mm = (v: number) => `${+(v + b).toFixed(4)}in`;
+  const sides = mirrored ? `@page :right { margin-left: ${mm(print?.inside ?? m ?? 0.75)}; margin-right: ${mm(print?.outside ?? m ?? 0.75)}; }\n@page :left { margin-left: ${mm(print?.outside ?? m ?? 0.75)}; margin-right: ${mm(print?.inside ?? m ?? 0.75)}; }\n` : '';
+  return `\n/* Imprint page geometry */\n@page { ${trim ? `size: ${pageSize}; ` : ''}${m !== null || b ? `margin: ${mm(m ?? 0.75)}; ` : ''}}\n${sides}${contentH ? `:root { --page-content-h: ${contentH}; }\n` : ''}`;
 }
-export function buildPreviewCss(layout: Layout, sections: SectionLayout[], stylesheet: string, defaults = ''): string {
-  return `${engineCss(layout, sections)}\n${defaults}${hoistBodyColumns(stylesheet)}${geometryCss(layout)}`;
+export function buildPreviewCss(layout: Layout, sections: SectionLayout[], stylesheet: string, defaults = '', print?: TrimGeometry | null): string {
+  return `${engineCss(layout, sections)}\n${defaults}${hoistBodyColumns(stylesheet)}${geometryCss(layout, print)}`;
 }
 
 /** Documents that start on a new page begin a unit; a document that continues the previous one belongs to that unit. Units paginate independently of each other (a unit always starts on a fresh page), so a unit can be laid out alone and its page count added to the others. */

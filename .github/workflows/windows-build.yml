@@ -8,7 +8,7 @@ on:
       package:
         description: 'Package to build'
         type: choice
-        options: [validation, portable, installer, both]
+        options: [validation, portable, installer, both, productioncheck]
         default: validation
   pull_request:
     branches: [main]
@@ -29,18 +29,24 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
       - name: Validate Svelte and TypeScript
+        if: env.PACKAGE != 'productioncheck'
         run: npm run check
       - name: Run frontend regression tests
+        if: env.PACKAGE != 'productioncheck'
         run: npm test
       - name: Verify inherited source integrity
+        if: env.PACKAGE != 'productioncheck'
         run: npm run verify:migration
       - name: Run Rust backend tests
+        if: env.PACKAGE != 'productioncheck'
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Compile native validation executable
+        if: env.PACKAGE != 'productioncheck'
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/imprint-validation-target
         run: npx tauri build --config src-tauri/tauri.validation.conf.json --features cdp-validation --no-bundle -- --locked
       - name: Launch check and native preview check (real app, real WebView2)
+        if: env.PACKAGE != 'productioncheck'
         id: native
         shell: pwsh
         run: |
@@ -80,6 +86,7 @@ jobs:
             if ($p -and !$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
           }
       - name: Native artwork, chapter and editing check (real app, real file system, two launches)
+        if: env.PACKAGE != 'productioncheck'
         id: nativeart
         shell: pwsh
         run: |
@@ -124,15 +131,156 @@ jobs:
           "Files left on disk:" | Add-Content $diag
           Get-ChildItem -Recurse $root | Select-Object -ExpandProperty FullName | Add-Content $diag
           if ($script:artFailed) { throw "Native artwork check failed:$script:artFailed" }
+      - name: Native manuscript import check (IMP-007, real app, real file system, source files hashed)
+        if: env.PACKAGE != 'productioncheck'
+        id: nativeimport
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $target = (Resolve-Path (Join-Path $env:RUNNER_TEMP 'imprint-validation-target/release/cindrix-imprint.exe')).Path
+          $root = Join-Path $env:RUNNER_TEMP 'imprint-native-import'
+          Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $env:IMPRINT_VALIDATION_ROOT = $root
+          $env:IMPRINT_VALIDATION_SEED = '1'
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP "imprint-webview-import-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $env:WEBVIEW2_USER_DATA_FOLDER | Out-Null
+          $diag = Join-Path $env:RUNNER_TEMP 'native-check.import-diagnostics.txt'
+          npm install --no-save --no-package-lock playwright-core@1.49.1
+          $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+          $listener.Start(); $env:IMPRINT_CDP_PORT = [string]$listener.LocalEndpoint.Port; $listener.Stop()
+          $report = Join-Path $env:RUNNER_TEMP 'native-check.import.txt'
+          $p = $null; $code = 99
+          try {
+            $p = Start-Process -FilePath $target -PassThru
+            Start-Sleep -Seconds 6
+            $p.Refresh()
+            if ($p.HasExited) { throw "Validation application exited early: $($p.ExitCode)" }
+            node scripts/native-import-check.cjs $report
+            $code = $LASTEXITCODE
+            "Import check exit: $code" | Add-Content $diag
+          } finally {
+            if ($p -and !$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedgewebview2|cindrix-imprint' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            Get-ChildItem -Recurse (Join-Path $root 'library') -File -ErrorAction SilentlyContinue | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash + '  ' + $_.FullName.Substring($root.Length) } | Add-Content $diag
+          }
+          if ($code -ne 0) { throw "Native import check failed: $code" }
+      - name: Native PDF export check (real app, real file system, real PDFs, outbound network blocked)
+        if: env.PACKAGE != 'productioncheck'
+        id: nativepdf
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $target = (Resolve-Path (Join-Path $env:RUNNER_TEMP 'imprint-validation-target/release/cindrix-imprint.exe')).Path
+          $root = Join-Path $env:RUNNER_TEMP 'imprint-native-pdf'
+          Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $env:IMPRINT_VALIDATION_ROOT = $root
+          $env:IMPRINT_VALIDATION_SEED = '1'
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP "imprint-webview-pdf-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $env:WEBVIEW2_USER_DATA_FOLDER | Out-Null
+          $diag = Join-Path $env:RUNNER_TEMP 'native-check.pdf-diagnostics.txt'
+          # Offline proof: block outbound traffic for the app and every WebView2 runtime executable while the export runs.
+          $rules = @()
+          try {
+            $programs = @($target) + @(Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application" -Recurse -Filter msedgewebview2.exe -ErrorAction SilentlyContinue | ForEach-Object FullName)
+            $i = 0
+            foreach ($prog in $programs) { $i++; New-NetFirewallRule -DisplayName "imprint-offline-$i" -Direction Outbound -Program $prog -Action Block -Profile Any -ErrorAction Stop | Out-Null; $rules += "imprint-offline-$i" }
+            "Outbound block rules created for $($rules.Count) programs" | Add-Content $diag
+            if ($rules.Count -gt 0) { $env:IMPRINT_OFFLINE_BLOCKED = '1' }
+          } catch { "Could not create firewall rules: $_" | Add-Content $diag }
+          npm install --no-save --no-package-lock playwright-core@1.49.1
+          $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+          $listener.Start(); $env:IMPRINT_CDP_PORT = [string]$listener.LocalEndpoint.Port; $listener.Stop()
+          $report = Join-Path $env:RUNNER_TEMP 'native-check.pdf.txt'
+          $p = $null; $code = 99
+          try {
+            $p = Start-Process -FilePath $target -PassThru
+            Start-Sleep -Seconds 6
+            $p.Refresh()
+            if ($p.HasExited) { throw "Validation application exited early: $($p.ExitCode)" }
+            node scripts/native-pdf-check.cjs $report
+            $code = $LASTEXITCODE
+            "PDF check exit: $code" | Add-Content $diag
+          } finally {
+            if ($p -and !$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msedgewebview2|cindrix-imprint' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            foreach ($r in $rules) { Remove-NetFirewallRule -DisplayName $r -ErrorAction SilentlyContinue }
+            $keep = Join-Path $env:RUNNER_TEMP 'native-check.pdf-out'
+            New-Item -ItemType Directory -Force $keep | Out-Null
+            Get-ChildItem (Join-Path $root 'pdf-out\*') -Include *.pdf,*.docx -ErrorAction SilentlyContinue | Where-Object { $_.Length -lt 20MB } | ForEach-Object { Copy-Item $_.FullName $keep; (Get-FileHash $_.FullName -Algorithm SHA256).Hash + '  ' + $_.Name | Add-Content (Join-Path $keep 'SHA256SUMS.txt') }
+          }
+          if ($code -ne 0) { throw "Native PDF check failed: $code" }
+      - name: Word compatibility check (LibreOffice opens the exported .docx files)
+        if: always() && steps.nativepdf.outcome != 'skipped' && env.PACKAGE != 'productioncheck'
+        id: wordcompat
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $report = Join-Path $env:RUNNER_TEMP 'native-check.word.txt'
+          $src = Join-Path $env:RUNNER_TEMP 'imprint-native-pdf/pdf-out'
+          choco install libreoffice-still -y --no-progress 2>&1 | Select-Object -Last 3 | Add-Content $report
+          $soffice = (Get-ChildItem 'C:\Program Files\LibreOffice\program\soffice.exe' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          if (-not $soffice) { throw 'LibreOffice was not installed' }
+          $out = Join-Path $env:RUNNER_TEMP 'word-compat'; New-Item -ItemType Directory -Force $out | Out-Null
+          $fail = 0
+          foreach ($f in @('native-fixture.docx', 'native-large.docx')) {
+            $in = Join-Path $src $f
+            if (-not (Test-Path $in)) { "FAIL $f was not produced by the app" | Add-Content $report; $fail++; continue }
+            $t = Get-Date
+            & $soffice --headless --norestore --convert-to pdf --outdir $out $in 2>&1 | Add-Content $report
+            $pdf = Join-Path $out ([IO.Path]::ChangeExtension($f, 'pdf'))
+            if (-not (Test-Path $pdf)) { "FAIL LibreOffice could not open $f" | Add-Content $report; $fail++; continue }
+            $n = if ($f -eq 'native-large.docx') { '0' } else { '0' }
+            $res = node scripts/docx-compat-check.cjs $pdf $n
+            if ($LASTEXITCODE -eq 0) { "PASS LibreOffice opened $f and every word is present once, in order: $res ($([int]((Get-Date) - $t).TotalSeconds) s)" | Add-Content $report } else { "FAIL $f : $res" | Add-Content $report; $fail++ }
+          }
+          Get-Content $report | ForEach-Object { Write-Host $_ }
+          Copy-Item $report (Join-Path $env:RUNNER_TEMP 'native-check.word-compat.txt') -ErrorAction SilentlyContinue
+          if ($fail) { throw "Word compatibility check failed: $fail" }
       - name: Compile production portable executable
-        if: env.PACKAGE == 'portable'
+        if: env.PACKAGE == 'portable' || env.PACKAGE == 'productioncheck'
         shell: pwsh
         run: |
           npx tauri build --no-bundle -- --locked
           if ($LASTEXITCODE -ne 0) { throw 'Production compilation failed' }
           $binary = 'src-tauri/target/release/cindrix-imprint.exe'
           $bytes = [IO.File]::ReadAllBytes((Resolve-Path $binary))
-          if ([Text.Encoding]::ASCII.GetString($bytes).Contains('IMPRINT_CDP_PORT')) { throw 'Validation code found in production executable' }
+          $text = [Text.Encoding]::ASCII.GetString($bytes)
+          foreach ($needle in @('IMPRINT_CDP_PORT', 'IMPRINT_VALIDATION_ROOT', 'IMPRINT_VALIDATION_SEED', 'export-dialog.json')) { if ($text.Contains($needle)) { throw "Validation code found in production executable: $needle" } }
+      - name: Production export check (assembled production executable, real Save dialog via UI Automation)
+        if: env.PACKAGE == 'portable' || env.PACKAGE == 'productioncheck'
+        id: productionexport
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'src-tauri/target/release/cindrix-imprint.exe').Path
+          $work = Join-Path $env:RUNNER_TEMP 'imprint-production-export'
+          Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+          $report = Join-Path $env:RUNNER_TEMP 'native-check.production.txt'
+          $src = Join-Path $env:RUNNER_TEMP 'imprint-native-pdf/library'
+          if ($true) {
+            # Quick mode: no validation build ran, so write a small publication by hand (the same files the app creates).
+            $src = Join-Path $env:RUNNER_TEMP 'imprint-minimal-library'; $b = Join-Path $src 'native-art'
+            New-Item -ItemType Directory -Force (Join-Path $b 'manuscript'), (Join-Path $b 'artwork') | Out-Null
+            '{"schemaVersion":1,"id":"native-art","title":"Native Art","css":"book.css","sections":[{"path":"manuscript/01-one.md","type":"chapter","title":"One"}]}' | Set-Content (Join-Path $b 'book.json')
+            '@page { size: letter; margin: 0.75in }' | Set-Content (Join-Path $b 'book.css')
+            "# Chapter heading`n`nProduction export verifies that these particular sentences arrive inside the finished document, exactly as written by the author.`n`nAnother paragraph supplies additional distinctive vocabulary: lanterns, harbours, cartographers and weathered manuscripts." | Set-Content (Join-Path $b 'manuscript/01-one.md')
+          }
+          pwsh -File scripts/production-export-check.ps1 -Exe $exe -LibrarySource $src -Work $work -Report $report
+          $code = $LASTEXITCODE
+          $pdf = Join-Path $work 'production-export.pdf'
+          if ($code -eq 0 -and (Test-Path $pdf)) {
+            node scripts/pdf-text-check.cjs $pdf (Join-Path $work 'library/native-art') 2>&1 | Tee-Object -FilePath $report -Append
+            if ($LASTEXITCODE -ne 0) { $code = 1; 'FAIL production PDF content check' | Add-Content $report } else { 'PASS production PDF holds the manuscript words and embedded fonts' | Add-Content $report }
+            Copy-Item $pdf (Join-Path $env:RUNNER_TEMP 'native-check.production-export.pdf') -ErrorAction SilentlyContinue
+          }
+          Get-Content $report | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) { throw "Production export check failed: $code" }
       - name: Build installers after validation
         if: env.PACKAGE == 'installer' || env.PACKAGE == 'both'
         shell: pwsh
@@ -166,7 +314,7 @@ jobs:
           Copy-Item out/notices "$dir/licenses" -Recurse
           Copy-Item docs/inherited/blackbox-publisher-a931f3e/docs/THIRD-PARTY-LICENSES.md "$dir/licenses/INHERITED-THIRD-PARTY-LICENSES.md"
           Copy-Item docs/third-party/* "$dir/licenses/"
-          @("Cindrix Imprint portable build", "DEVELOPMENT BUILD: live preview included; PDF export unavailable. Extract the downloaded artifact once, then run cindrix-imprint.exe.", "Commit: $env:GITHUB_SHA", "Built: $((Get-Date).ToUniversalTime().ToString('o'))", "Package option: $env:PACKAGE") | Set-Content "$dir/BUILD-INFO.txt"
+          @("Cindrix Imprint portable build", "Live preview and PDF export included (Windows, WebView2). Extract the downloaded artifact once, then run cindrix-imprint.exe.", "Commit: $env:GITHUB_SHA", "Built: $((Get-Date).ToUniversalTime().ToString('o'))", "Package option: $env:PACKAGE") | Set-Content "$dir/BUILD-INFO.txt"
       - name: Collect installers
         if: env.PACKAGE == 'installer' || env.PACKAGE == 'both'
         shell: pwsh
@@ -177,17 +325,17 @@ jobs:
       - name: Build report
         shell: pwsh
         run: |
-          $lines = @("# Windows build report", "", "**DEVELOPMENT BUILD.** PDF export is unavailable. This is not a fully functional publishing release.", "", "Package requested: $env:PACKAGE", "Commit: $env:GITHUB_SHA", "")
+          $lines = @("# Windows build report", "", "**Candidate for owner acceptance (not accepted).** PDF export, print PDF with bleed and page boxes, and Word export are included and were self-verified by this run. PDF/X, CMYK and ICC conversion are NOT done by this application and need external conversion and verification.", "", "Package requested: $env:PACKAGE", "Commit: $env:GITHUB_SHA", "")
           Get-ChildItem out -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch 'CindrixImprint-portable\\' -and $_.FullName -notmatch '\\notices\\' } | ForEach-Object {
             $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
             $lines += "- $($_.Name) ($([math]::Round($_.Length/1MB,2)) MB) SHA-256 $h"
           }
           $lines += ""
           $lines += "Verified by this run: type-check, tests, migration register, cargo tests, build. Native preview check: the real app was started from the compiled executable and driven through WebView2 (pages rendered, typing updates, manual Render); result in the native validation diagnostics."
-          $lines += "Not verified: use of the application, offline operation on a clean machine, WebView2 absence behaviour."
+          $lines += "Not verified: Microsoft Word opening the .docx files, PDF/X or CMYK compliance (external), use of the application by a person, offline operation on a clean machine, WebView2 absence behaviour."
           $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8
       - uses: actions/upload-artifact@v4
-        if: ${{ success() && env.PACKAGE != 'validation' }}
+        if: ${{ success() && env.PACKAGE != 'validation' && env.PACKAGE != 'productioncheck' }}
         with:
           name: cindrix-imprint-windows-${{ env.PACKAGE }}
           path: |

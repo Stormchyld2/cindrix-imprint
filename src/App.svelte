@@ -20,17 +20,29 @@
   import { tick, untrack } from 'svelte';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import { normalizeDoc, decodePath, isLocalRef } from './lib/image-resolve';
+  import { artworkRefs, mimeFor, toDataUrl, pdfFileName, describeOutcome, describePrint, type ExportOutcome } from './lib/pdf-export';
+  import { buildDocx } from './lib/docx-export';
+  import { BUILT_IN_PROFILES, DEFAULT_PRINT, parsePrintSettings, profileById, effectiveProfile, evaluate, readiness, type Finding, type PrintSettings, type PrinterProfile } from './lib/print-profiles';
+  import { PAGE_SIZES } from './lib/layout';
   import { listen } from '@tauri-apps/api/event';
   import { detectEol, toEditorText, toDiskText, type Eol } from './lib/persistence';
-  type Book = {schemaVersion:number;id:string;title:string;css:string;sections:{path:string;type:string;title?:string|null;columns?:1|2|null;start?:'page'|'continuous'|null}[];layout?:unknown;stylesheet?:unknown};
+  type Book = {schemaVersion:number;id:string;title:string;css:string;sections:{path:string;type:string;title?:string|null;columns?:1|2|null;start?:'page'|'continuous'|null}[];layout?:unknown;stylesheet?:unknown;print?:unknown};
   type Loaded = {book:Book; drafts:string[]; stylesheet:string; root:string; manifest:string};
   type SaveResult = {path:string;bytes:number};
-  type Library = {root:string;books:{id:string;title:string;root:string}[];warnings:string[]};
+  type Library = {root:string;books:{id:string;title:string;root:string;rel:string}[];warnings:string[];candidates:{root:string;rel:string;mdFiles:number}[];foldersScanned:number};
+  type ScanImage = {src:string;resolved:string|null;status:'ok'|'missing'|'outside'|'remote'};
+  type ScanFile = {path:string;bytes:number;title:string;words:number;headings:string[];images:ScanImage[];overlaps:string[]};
+  type ScanReport = {root:string;native:boolean;suggestedTitle:string;files:ScanFile[];imageFiles:string[];unsupported:string[];skipped:string[];truncated:boolean};
   const rawSample = [title, chapter, reference];
 
   let book = $state<Book>(fixture as Book);
   let appSettings = $state<{libraryRoot?:string|null;stylesheetDir?:string|null;sharedArtworkDir?:string|null;defaultLayout?:unknown}>({});
   let layout = $derived<Layout>(parseLayout(book.layout ?? appSettings.defaultLayout));
+  let print = $derived<PrintSettings>(parsePrintSettings(book.print));
+  let printProfile = $derived<PrinterProfile>(effectiveProfile(profileById(print.profileId), print));
+  /** Trim and side margins chosen for printing; digital distribution leaves the layout exactly as the Layout controls set it. */
+  let printGeom = $derived(print.profileId === 'digital' ? null : { trimW: print.trimW, trimH: print.trimH, inside: print.inside, outside: print.outside });
   let sectionLayouts = $derived<SectionLayout[]>(book.sections.map(s => ({ type: s.type, columns: s.columns ?? undefined, start: s.start ?? undefined })));
   // What the editor holds (always "\n" line endings) and the baseline it is compared with to decide "dirty".
   let originals = $state(rawSample.map(toEditorText));
@@ -169,6 +181,7 @@
     if (!root) { // the bundled sample has no folder: keep the choice in memory only
       const p = patch as { layout?: Layout; sections?: { index: number; columns: 1|2|null; start: string|null }[] };
       if (p.layout) book = { ...book, layout: p.layout };
+      if ((patch as {print?: unknown}).print !== undefined) book = { ...book, print: (patch as {print: unknown}).print };
       if ((patch as {stylesheet?: unknown}).stylesheet !== undefined) book = { ...book, stylesheet: (patch as {stylesheet: unknown}).stylesheet };
       for (const o of p.sections ?? []) book.sections[o.index] = { ...book.sections[o.index], columns: o.columns, start: (o.start === 'default' ? null : o.start) as 'page'|'continuous'|null };
       say(done + ' (sample only; it is not saved).', 'info'); return;
@@ -314,43 +327,85 @@
   // ---- books and library --------------------------------------------------------------------------------------
   async function createCollection() {
     if (busy || (dirty && !confirm('Discard unsaved changes?'))) return;
-    busy = true; say('');
-    try {
-      const result = await invoke<{library:Library;created:string[];errors:string[]} | null>('create_collection',{author:newAuthor,pageSize});
-      if (!result) return;
-      library = result.library;
-      say(result.created.length + ' of 12 publications created. ' + result.errors.join('; '), result.errors.length ? 'warn' : 'ok');
-      if (!result.errors.length) { creating = false; collectionMode = false; }
-    } catch(error) { say(String(error), 'error'); } finally { busy = false; }
+    const r = await viaDialog('Waiting for the folder dialog…', () => invoke<{library:Library;created:string[];errors:string[]} | null>('create_collection',{author:newAuthor,pageSize}));
+    const result = r?.value; if (!result) return;
+    library = result.library;
+    say(result.created.length + ' of 12 publications created. ' + result.errors.join('; '), result.errors.length ? 'warn' : 'ok');
+    if (!result.errors.length) { creating = false; collectionMode = false; }
   }
   async function createBook() {
     if (busy || !newTitle.trim() || (dirty && !confirm('Discard unsaved changes?'))) return;
-    busy = true; say('');
-    try {
-      const result = await invoke<Loaded | null>('create_book', {title:newTitle, author:newAuthor, template:newTemplate, pageSize});
-      if (!result) return;
-      adopt(result); creating = false; newTitle = ''; newAuthor = ''; say(`Book created in ${result.root}`, 'ok');
-    } catch (error) { say(String(error), 'error'); } finally { busy = false; }
+    const r = await viaDialog('Waiting for the folder dialog…', () => invoke<Loaded | null>('create_book', {title:newTitle, author:newAuthor, template:newTemplate, pageSize}));
+    const result = r?.value; if (!result) return;
+    adopt(result); creating = false; newTitle = ''; newAuthor = ''; say(`Book created in ${result.root}`, 'ok');
   }
   async function loadRemembered() {
     try { const result = await invoke<Library|null>('load_library'); libraryNote = ''; if (result) library = result; }
     catch (error) { libraryNote = String(error); }
   }
   function openLibrary() { view = 'library'; void loadRemembered(); }
+  // A native file dialog can open behind the window; the buttons stay locked only while it is awaited, and "Stop waiting" always frees them.
+  let dialogWait = $state(''), dialogToken = 0;
+  async function viaDialog<T>(what: string, run: () => Promise<T>): Promise<{ value: T } | null> {
+    const token = ++dialogToken; busy = true; dialogWait = what;
+    try { const value = await run(); return token === dialogToken ? { value } : null; }
+    catch (error) { if (token === dialogToken) say(String(error), 'error'); return null; }
+    finally { if (token === dialogToken) { busy = false; dialogWait = ''; } }
+  }
+  function stopWaiting() { dialogToken++; busy = false; dialogWait = ''; say('Stopped waiting for the dialog. If it is still open, it may be behind this window; close it.', 'warn'); }
+  let scanInfo = $state(''), scanning = $state(false);
+  const clock = () => new Date().toLocaleTimeString();
+  function describeLibrary(l: Library, before?: Library | null) {
+    const was = new Set((before?.books ?? []).map(b => b.root)), now = new Set(l.books.map(b => b.root));
+    const added = l.books.filter(b => !was.has(b.root)).length, removed = before ? [...was].filter(r => !now.has(r)).length : 0;
+    return `Scanned ${l.root} at ${clock()}: ${l.books.length} book${l.books.length === 1 ? '' : 's'} (${l.foldersScanned} folders checked)` + (before ? `; ${added} new, ${removed} no longer there` : '') + `; ${l.candidates.length} folder${l.candidates.length === 1 ? '' : 's'} with Markdown not imported yet.`;
+  }
   async function changeLibraryLocation() {
     if (busy) return;
-    busy = true;
-    try {
-      const result = await invoke<Library|null>('choose_library_location');
-      if (result) { library = result; libraryNote = ''; say(`${result.books.length} book${result.books.length===1?'':'s'} found in ${result.root}`, 'ok'); }
-    } catch (error) { say(String(error), 'error'); } finally { busy = false; }
+    const r = await viaDialog('Waiting for the folder dialog…', () => invoke<Library|null>('choose_library_location'));
+    if (r?.value) { library = r.value; libraryNote = ''; scanInfo = describeLibrary(r.value); say(scanInfo, 'ok'); }
   }
   async function refreshLibrary() {
     if (busy) return;
     if (!library) { await loadRemembered(); return; }
-    busy = true;
-    try { library = await invoke<Library>('refresh_library',{root:library.root}); libraryNote = ''; say(`${library.books.length} book${library.books.length===1?'':'s'} found.`, 'ok'); }
-    catch (error) { libraryNote = String(error); } finally { busy = false; }
+    busy = true; scanning = true; scanInfo = `Scanning ${library.root}…`;
+    try {
+      const [fresh] = await Promise.all([invoke<Library>('refresh_library',{root:library.root}), new Promise(r => setTimeout(r, 350))]);
+      scanInfo = describeLibrary(fresh, library); library = fresh; libraryNote = ''; say(scanInfo, 'ok');
+    } catch (error) { libraryNote = `The library could not be scanned: ${error}`; scanInfo = ''; } finally { busy = false; scanning = false; }
+  }
+  // ---- import an existing Markdown manuscript (files are never changed; Imprint adds only book.json and .imprint/book.css) ----
+  type Pick = { path: string; on: boolean; title: string };
+  let imp = $state<{ report: ScanReport; picks: Pick[]; title: string; author: string; only: string; working: boolean; note: string } | null>(null);
+  const parentDir = (p: string) => p.replace(/[\\/][^\\/]*$/, '');
+  async function startImport(path: string, only = '') {
+    if (busy || (dirty && !confirm('Discard unsaved changes?'))) return;
+    busy = true; say(`Scanning ${path}…`, 'info');
+    try {
+      const report = await invoke<ScanReport>('scan_manuscripts', { path });
+      if (report.native) { adopt(await invoke<Loaded>('open_book_at', { root: report.root })); say('This folder is already an Imprint book; it was opened as it is.', 'ok'); return; }
+      const picks = report.files.map(f => ({ path: f.path, title: f.title, on: only ? f.path === only : f.overlaps.length === 0 }));
+      imp = { report, picks, title: report.suggestedTitle, author: '', only, working: false, note: '' };
+      say(`${report.files.length} Markdown file${report.files.length === 1 ? '' : 's'} and ${report.imageFiles.length} picture${report.imageFiles.length === 1 ? '' : 's'} found. Nothing has been changed.`, 'ok');
+    } catch (error) { say(`The folder could not be scanned: ${error}`, 'error'); } finally { busy = false; }
+  }
+  async function importFolder() { if (busy) return; const r = await viaDialog('Waiting for the folder dialog…', () => invoke<string|null>('choose_manuscript_folder')); if (r?.value) await startImport(r.value); }
+  async function importFile() { if (busy) return; const r = await viaDialog('Waiting for the file dialog…', () => invoke<string|null>('choose_markdown_file')); if (r?.value) { const dir = parentDir(r.value), name = r.value.slice(dir.length + 1); await startImport(dir, name); } }
+  function movePick(i: number, d: number) { if (!imp) return; const j = i + d; if (j < 0 || j >= imp.picks.length) return; const a = imp.picks; [a[i], a[j]] = [a[j], a[i]]; }
+  const impFile = (path: string) => imp?.report.files.find(f => f.path === path);
+  const impIssues = $derived.by(() => {
+    if (!imp) return { missing: [] as string[], outside: [] as string[], remote: 0, consolidated: [] as string[] };
+    const on = imp.picks.filter(p => p.on), missing: string[] = [], outside: string[] = []; let remote = 0;
+    for (const p of on) for (const im of impFile(p.path)?.images ?? []) { if (im.status === 'missing') missing.push(`${p.path}: ${im.src}`); else if (im.status === 'outside') outside.push(`${p.path}: ${im.src}`); else if (im.status === 'remote') remote++; }
+    return { missing, outside, remote, consolidated: on.filter(p => (impFile(p.path)?.overlaps.length ?? 0) > 0).map(p => p.path) };
+  });
+  async function confirmImport() {
+    if (!imp || imp.working) return;
+    const picks = imp.picks.filter(p => p.on).map(p => ({ path: p.path, title: p.title.trim() || null }));
+    if (!picks.length) { imp.note = 'Select at least one Markdown file.'; return; }
+    imp.working = true; imp.note = '';
+    try { const loaded = await invoke<Loaded>('import_manuscript', { root: imp.report.root, picks, title: imp.title.trim() || imp.report.suggestedTitle, author: imp.author }); const n = picks.length; imp = null; adopt(loaded); say(`Imported ${n} Markdown file${n === 1 ? '' : 's'} from ${loaded.root}. Your files were not changed; Imprint added book.json and .imprint/book.css.`, 'ok'); }
+    catch (error) { if (imp) { imp.working = false; imp.note = String(error); } }
   }
   async function switchBook(bookRoot:string) {
     if (!library || !bookRoot || busy || bookRoot===root) { if(bookRoot===root) view='workspace'; return; }
@@ -361,12 +416,8 @@
   }
   async function openBook() {
     if (busy || (dirty && !confirm('Discard unsaved changes and open another book?'))) return;
-    busy = true; say('');
-    try {
-      const result = await invoke<Loaded | null>('open_book');
-      if (!result) return;
-      adopt(result);
-    } catch (error) { say(String(error), 'error'); } finally { busy = false; }
+    const r = await viaDialog('Waiting for the folder dialog…', () => invoke<Loaded | null>('open_book'));
+    if (r?.value) adopt(r.value);
   }
 
   // ---- chapters and sections ----------------------------------------------------------------------------------
@@ -429,22 +480,27 @@
   let pageInfo = $state('');
   let pageError = $state('');
   let imageUrls = $state<Record<string,string>>({});
-  let artItems = $state<ArtItem[]>([]), sharedItems = $state<ArtItem[]>([]), artNote = $state(''), artPrefs = $state<ArtworkPrefs>({ ...DEFAULT_ARTWORK_PREFS });
+  let artLoaded = $state(false), artItems = $state<ArtItem[]>([]), sharedItems = $state<ArtItem[]>([]), artNote = $state(''), artPrefs = $state<ArtworkPrefs>({ ...DEFAULT_ARTWORK_PREFS });
   let editors = $state<Record<number, SourceEditor | undefined>>({});
   let cssEditor = $state<SourceEditor | undefined>();
   const loadingImages = new Set<string>();
   const rootRelative = (p:string) => p.replace(/^(\.\.?\/)+/, '');
+  // Every picture file in the publication folder (any folder name). Documents refer to pictures relative to themselves, so each is normalised in memory (the Markdown on disk is untouched).
+  let imageIndex = $state<Set<string>>(new Set());
+  const docText = (i: number) => normalizeDoc(drafts[i] ?? '', book.sections[i]?.path ?? '', imageIndex);
+  const isBookPicture = (p: string) => /^artwork\//.test(p) || imageIndex.has(decodePath(p));
+  const refsOf = (i: number) => artworkRefs(docText(i), isBookPicture);
   // Sample artwork for the bundled sample workspace (no book folder): lets the Artwork Library and the picture tools be tried and tested.
   const svgArt = (a:string,b:string,label:string) => `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="600" height="400" fill="url(#g)"/><circle cx="300" cy="200" r="90" fill="none" stroke="#fff" stroke-width="10"/><path d="M0 400L220 250L360 340L600 160V400Z" fill="#fff" fill-opacity=".25"/><title>${label}</title></svg>`;
   const SAMPLE_ART: Record<string,string> = { 'artwork/sample-banner.svg': svgArt('#3d5f80','#a9c1d9','Sample banner'), 'artwork/sample-badge.svg': svgArt('#7a5c1e','#e0c98a','Sample badge') };
   const sampleUrls: Record<string,string> = {}; // plain cache: filling it during rendering is allowed
   function resolveImage(path:string) {
-    const key = rootRelative(path);
+    const key = decodePath(rootRelative(path));
     if (imageUrls[key]) return imageUrls[key];
     if (!root && SAMPLE_ART[key]) return (sampleUrls[key] ??= URL.createObjectURL(new Blob([SAMPLE_ART[key]], { type: 'image/svg+xml' })));
-    if (root && !loadingImages.has(key) && key.startsWith('artwork/')) {
+    if (root && !loadingImages.has(key) && (key.startsWith('artwork/') || imageIndex.has(key))) {
       loadingImages.add(key);
-      invoke<number[]>('read_artwork', { root, path: key }).then(bytes => {
+      invoke<number[]>('read_image', { root, path: key }).then(bytes => {
         const ext = key.split('.').at(-1)!.toLowerCase();
         const type = ext === 'svg' ? 'image/svg+xml' : `image/${ext === 'jpg' ? 'jpeg' : ext}`;
         imageUrls[key] = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type }));
@@ -455,10 +511,11 @@
   type Info = { path: string; size: number; modified: number };
   const toItem = (i: Info, scope: 'book'|'shared', cats: Record<string,string>): ArtItem => ({ path: i.path, name: i.path.split('/').at(-1) ?? i.path, size: i.size, modified: i.modified, category: cats[i.path] ?? '', scope });
   async function loadArtwork() {
-    if (!root) { artItems = Object.entries(SAMPLE_ART).map(([path, svg]) => toItem({ path, size: svg.length, modified: 0 }, 'book', {})); sharedItems = []; return; }
+    if (!root) { imageIndex = new Set(); artItems = Object.entries(SAMPLE_ART).map(([path, svg]) => toItem({ path, size: svg.length, modified: 0 }, 'book', {})); sharedItems = []; return; }
+    try { imageIndex = new Set(await invoke<string[]>('list_images', { root })); } catch { imageIndex = new Set(); }
     try {
       const [list, cats] = await Promise.all([invoke<Info[]>('artwork_list', { root }), invoke<Record<string,string>>('artwork_meta_read', { root }).catch(() => ({}))]);
-      artItems = list.map(i => toItem(i, 'book', cats)); artNote = '';
+      artItems = list.map(i => toItem(i, 'book', cats)); artNote = ''; artLoaded = true;
     } catch (error) { artItems = []; artNote = `The publication's artwork folder could not be read: ${error}`; }
     if (appSettings.sharedArtworkDir) {
       try {
@@ -471,11 +528,11 @@
   const artUsage = $derived.by(() => {
     const out: Record<string, Usage> = {};
     book.sections.forEach((s, i) => {
-      for (const m of (drafts[i] ?? '').matchAll(IMAGE_RE)) { const u = out[m[2]] ?? (out[m[2]] = { count: 0, docs: [] }); u.count++; const name = s.title || s.path.split('/').at(-1) || s.path; if (!u.docs.includes(name)) u.docs.push(name); }
+      for (const m of docText(i).matchAll(IMAGE_RE)) { const u = out[m[2]] ?? (out[m[2]] = { count: 0, docs: [] }); u.count++; const name = s.title || s.path.split('/').at(-1) || s.path; if (!u.docs.includes(name)) u.docs.push(name); }
     });
     return out;
   });
-  const artMissing = $derived(root ? Object.keys(artUsage).filter(p => p.startsWith('artwork/') && !artItems.some(i => i.path === p)) : []);
+  const artMissing = $derived(root ? Object.keys(artUsage).filter(p => isLocalRef(p) && !(/^artwork\//.test(p) ? artItems.some(i => i.path === p) : imageIndex.has(decodePath(p))) && (artLoaded || p.startsWith('artwork/'))) : []);
   const sharedUrls: Record<string,string> = {}; let sharedTick = $state(0); // plain cache + a counter so thumbnails appear when loaded
   function artThumb(i: ArtItem): string {
     if (i.scope === 'book') return resolveImage(i.path);
@@ -527,8 +584,8 @@
   }
   async function clearSharedFolder() { try { appSettings = await invoke('save_app_settings', { patch: { sharedArtworkDir: null } }); setArtPrefs({ scope: 'book' }); await loadArtwork(); say('Shared Artwork Library cleared. Publications keep their own artwork.', 'ok'); } catch (error) { say(String(error), 'error'); } }
   $effect(() => { void root; imageUrls = {}; loadingImages.clear(); void loadArtwork(); });
-  function previewCss() { return buildPreviewCss(layout, sectionLayouts, stylesheet, baseCss + '\n'); }
-  function sectionHtml(i: number) { return `<section data-doc="${i}" class="${sectionClass(layout, sectionLayouts[i])}">${renderDocument(drafts[i] ?? '', resolveImage)}</section>`; }
+  function previewCss(bleed = 0) { return buildPreviewCss(layout, sectionLayouts, stylesheet, baseCss + '\n', bleed && printGeom ? { ...printGeom, bleed } : printGeom); }
+  function sectionHtml(i: number) { return `<section data-doc="${i}" class="${sectionClass(layout, sectionLayouts[i])}">${renderDocument(docText(i), resolveImage)}</section>`; }
   function bookBody() { return book.sections.map((_, i) => sectionHtml(i)).join('\n'); }
   // ---- chapter-scoped working preview -------------------------------------------------------------------------
   // A document that starts on a new page begins a "unit"; units paginate independently, so one unit can be laid out alone and
@@ -769,6 +826,141 @@
   });
   async function closeSaved() { if (await saveAll()) { closeAsk = false; await invoke('exit_app'); } else closeAsk = false; }
   async function closeDiscard() { await invoke('set_unsaved', { unsaved: false }); await invoke('exit_app'); }
+
+  // ---- PDF export -----------------------------------------------------------------------------------------------------
+  // Exports what the preview shows (including unsaved edits) for the whole publication, or for one section. The pages are laid out
+  // by Paged.js in a hidden window and written by the system WebView2; see src-tauri/src/pdf_export.rs.
+  let exporting = $state<{ stage: string; text: string; kind?: 'pdf' | 'word' } | null>(null);
+  let wordPick = $state<Record<number, boolean>>({}), wordToc = $state(false), wordCancelled = false;
+  /** The selected printer profile's trim size and margins, so the Word file is set up for the same book. Null for digital use. */
+  function wordGeometry() {
+    if (print.profileId === 'digital') return undefined;
+    const size = layout.pageSize ? PAGE_SIZES[layout.pageSize] : PAGE_SIZES.letter, m = layout.margin ?? 0.75;
+    return { trimW: print.trimW ?? size.w, trimH: print.trimH ?? size.h, inside: print.inside ?? m, outside: print.outside ?? m, top: m, bottom: layout.margin !== null ? m : 0.85, mirror: true, profileName: printProfile.name, bleed: printProfile.bleed ?? undefined };
+  }
+  async function exportPdf(only: number | null = null, printMode = false) {
+    if (exporting) return;
+    const std = printMode ? printProfile.standard : 'none';
+    if (printMode && std === 'none') { say('The selected profile has no print requirements; use the ordinary PDF export.', 'warn'); return; }
+    if (printMode && printReady.errors) { say('Print export is blocked until the blocking checks are fixed. A digital PDF can still be exported.', 'warn'); return; }
+    const indexes = only === null ? book.sections.map((_, i) => i) : [only];
+    if (!indexes.length || indexes.every(i => !(drafts[i] ?? '').trim())) { say('There is nothing to export yet: the publication has no text.', 'warn'); return; }
+    let stop: (() => void) | undefined;
+    try {
+      const title = only === null ? book.title : `${book.title} - ${book.sections[only]?.title ?? 'section'}`;
+      let chosen: { path: string; existed: boolean } | null;
+      try { chosen = await invoke<{ path: string; existed: boolean } | null>('pdf_export_choose', { suggested: pdfFileName(title), startDir: root || null }); }
+      catch (error) { say(`The save dialog failed: ${error}`, 'error'); return; }
+      if (!chosen) { say('PDF export cancelled; nothing was written.', 'info'); return; }
+      exporting = { stage: 'prepare', text: 'Collecting pictures…' };
+      stop = await listen<{ stage: string; message: string }>('pdf-export-progress', (e) => { if (exporting) exporting = { stage: e.payload.stage, text: e.payload.message }; }).catch(() => undefined);
+      const refs = [...new Set(indexes.flatMap(i => refsOf(i)))], urls = new Map<string, string>(), missing: string[] = [];
+      await Promise.all(refs.map(async (ref) => {
+        try {
+          if (!root && SAMPLE_ART[ref]) { urls.set(ref, `data:image/svg+xml;charset=utf-8,${encodeURIComponent(SAMPLE_ART[ref])}`); return; }
+          if (!root) throw new Error('no book folder');
+          urls.set(ref, toDataUrl(await invoke<number[]>('read_image', { root, path: decodePath(ref) }), mimeFor(ref)));
+        } catch { missing.push(ref); }
+      }));
+      const resolve = (p: string) => urls.get(rootRelative(p)) ?? '';
+      const body = indexes.map(i => `<section data-doc="${i}" class="${sectionClass(layout, sectionLayouts[i])}">${renderDocument(docText(i), resolve)}</section>`).join('\n');
+      if (exporting) exporting = { stage: 'layout', text: 'Laying out every page…' };
+      const bleed = printMode ? (printProfile.bleed ?? 0) : 0, edge = bleed, inner = printProfile.bleedGutter ? bleed : 0;
+      const printReq = printMode ? { renderedBleedIn: bleed, topIn: edge, bottomIn: edge, outsideIn: edge, insideIn: inner, firstPageRecto: true } : null;
+      const outcome = await invoke<ExportOutcome>('pdf_export_run', { request: { body, css: previewCss(bleed), dest: chosen.path, overwrite: chosen.existed, print: printReq } });
+      if (outcome.cancelled) say('PDF export cancelled; no file was written or changed.', 'info');
+      else say(describeOutcome(outcome, missing) + describePrint(outcome.print, std) + (only !== null ? ' Page numbers start at 1 for a single section.' : ''), missing.length || (outcome.print && (std === 'x4' || std === 'x1a')) ? 'warn' : 'ok');
+    } catch (error) { say(`PDF export failed. ${String(error)}`, 'error'); }
+    finally { stop?.(); exporting = null; }
+  }
+  function cancelExport() { if (exporting) { const word = exporting.kind === 'word'; exporting = { kind: exporting.kind, stage: 'cancel', text: 'Cancelling…' }; if (word) wordCancelled = true; else void invoke('pdf_export_cancel'); } }
+  // ---- print readiness: the selected printer profile is checked while the book is written (final PDF preflight remains separate) ----
+  let printFindings = $state<Finding[]>([]), pendingProfile = $state<string | null>(null);
+  let printReady = $derived(readiness(printFindings));
+  function measureArtwork() {
+    const frame = previewHost?.querySelector('iframe[style*="visibility: visible"]') as HTMLIFrameElement | null, d = frame?.contentDocument;
+    const found = new Map<string, { path: string; widthPx: number; heightPx: number; placedWIn: number; placedHIn: number }>();
+    if (!d) return found;
+    for (const img of d.querySelectorAll<HTMLImageElement>('.pagedjs_page img[data-path]')) {
+      if (!img.naturalWidth || !img.offsetWidth) continue; // layout size, unaffected by zoom
+      const a = { path: rootRelative(img.dataset.path ?? ''), widthPx: img.naturalWidth, heightPx: img.naturalHeight, placedWIn: img.offsetWidth / 96, placedHIn: img.offsetHeight / 96 };
+      const prev = found.get(a.path); if (!prev || a.placedWIn > prev.placedWIn) found.set(a.path, a);
+    }
+    return found;
+  }
+  function printSituation() {
+    const size = layout.pageSize ? PAGE_SIZES[layout.pageSize] : PAGE_SIZES.letter, m = layout.margin ?? 0.75;
+    const known = /Book: (\d+) pages/.exec(bookNote)?.[1] ?? (scopeNote === '' ? /^(\d+) page/.exec(pageInfo)?.[1] : undefined);
+    const measured = measureArtwork(), refs = [...new Set(book.sections.flatMap((_, i) => refsOf(i)))];
+    const missing = root && artItems.length >= 0 && artLoaded ? refs.filter(r => !artItems.some(a => a.path === r) && !imageIndex.has(decodePath(r))) : [];
+    return { pages: known ? Number(known) : null, trimW: print.trimW ?? size.w, trimH: print.trimH ?? size.h, inside: print.inside ?? m, outside: print.outside ?? m, top: m, bottom: layout.margin !== null ? m : 0.85, bleed: printProfile.bleed,
+      artwork: [...measured.values(), ...missing.map(path => ({ path, widthPx: 0, heightPx: 0, placedWIn: 1, placedHIn: 1, missing: true }))], fonts: [], blankPages: [] };
+  }
+  $effect(() => {
+    void pageInfo; void bookNote; void print; void layout; void artItems; void drafts.length;
+    const profile = printProfile;
+    printFindings = untrack(() => evaluate(profile, printSituation()));
+  });
+  // ---- print guides: drawn only inside the preview pages, never part of the document or any export ----
+  let showGuides = $state(false);
+  function guidesCss(): string {
+    const m = layout.margin ?? 0.75, inside = print.inside ?? m, safe = printProfile.safeMargin;
+    return `.pagedjs_page{outline:1px solid rgba(20,20,20,.75);outline-offset:-1px}
+.pagedjs_page_content{outline:1px dashed rgba(70,130,180,.95);outline-offset:0}
+.pagedjs_page::before{content:"";position:absolute;top:0;bottom:0;width:${inside}in;background:rgba(70,130,180,.14);pointer-events:none;z-index:2147483000}
+.pagedjs_right_page::before{left:0}.pagedjs_left_page::before{right:0}
+${safe !== null ? `.pagedjs_page::after{content:"";position:absolute;inset:${safe}in;border:1px dashed rgba(200,60,60,.85);pointer-events:none;z-index:2147483000}` : ''}`;
+  }
+  function applyGuides() {
+    for (const f of previewHost?.querySelectorAll('iframe') ?? []) {
+      const d = (f as HTMLIFrameElement).contentDocument; if (!d) continue;
+      d.getElementById('imprint-guides')?.remove();
+      if (!showGuides) continue;
+      const st = d.createElement('style'); st.id = 'imprint-guides'; st.textContent = guidesCss(); d.head.appendChild(st);
+    }
+  }
+  $effect(() => { void [showGuides, print, layout, pageInfo, bookNote, printProfile, view]; untrack(() => { applyGuides(); setTimeout(applyGuides, 400); }); });
+  /** What a different profile would change in this publication, so the author can confirm before anything is applied. */
+  function profileChanges(next: PrinterProfile): string[] {
+    const out: string[] = [];
+    const size = layout.pageSize ? PAGE_SIZES[layout.pageSize] : PAGE_SIZES.letter, cur = { w: print.trimW ?? size.w, h: print.trimH ?? size.h };
+    if (next.trims.length && !next.trims.some(t => Math.abs(t.w - cur.w) < 0.006 && Math.abs(t.h - cur.h) < 0.006)) out.push(`The current trim size ${cur.w} × ${cur.h} in is not supported by ${next.name}; you will need to choose another, which re-flows every page.`);
+    if (next.bleed !== (printProfile.bleed ?? null)) out.push(`Bleed changes from ${printProfile.bleed ?? 'none'} to ${next.bleed ?? 'none'} in.`);
+    if (next.minGutter !== null && (print.inside ?? layout.margin ?? 0.75) < next.minGutter) out.push(`The inside margin is below ${next.name}'s minimum of ${next.minGutter} in.`);
+    if (next.standard !== printProfile.standard) out.push(`Required output changes to ${({ none: 'a digital PDF', print: 'a print PDF', x1a: 'PDF/X-1a:2001', x4: 'PDF/X-4' } as const)[next.standard]}.`);
+    return out;
+  }
+  function setPrint(change: Partial<PrintSettings>) { return applyManifestPatch({ print: { ...print, ...change } }, 'Print settings saved to book.json'); }
+  const numOrNull = (v: string) => (v.trim() === '' || !isFinite(Number(v)) ? null : Number(v));
+  /** Editable Word export: built from the Markdown and the publication settings (not from the rendered pages). Nothing in the manuscript changes. */
+  async function exportWord(indexes: number[]) {
+    if (exporting) return;
+    if (!indexes.length || indexes.every(i => !(drafts[i] ?? '').trim())) { say('There is nothing to export yet: choose at least one document that has text.', 'warn'); return; }
+    wordCancelled = false;
+    try {
+      const title = indexes.length === book.sections.length ? book.title : `${book.title} - ${indexes.length === 1 ? docName(indexes[0]) : 'selected chapters'}`;
+      let chosen: { path: string; existed: boolean } | null;
+      try { chosen = await invoke<{ path: string; existed: boolean } | null>('docx_choose', { suggested: pdfFileName(title).replace(/\.pdf$/, '.docx'), startDir: root || null }); }
+      catch (error) { say(`The save dialog failed: ${error}`, 'error'); return; }
+      if (!chosen) { say('Word export cancelled; nothing was written.', 'info'); return; }
+      exporting = { kind: 'word', stage: 'prepare', text: 'Collecting pictures…' };
+      const refs = [...new Set(indexes.flatMap(i => refsOf(i)))], images: Record<string, { bytes: Uint8Array; mime: string }> = {};
+      await Promise.all(refs.map(async (ref) => { try { if (root) images[ref] = { bytes: Uint8Array.from(await invoke<number[]>('read_image', { root, path: decodePath(ref) })), mime: mimeFor(ref) }; } catch { /* reported as a warning by the exporter */ } }));
+      if (wordCancelled) { say('Word export cancelled; no file was written or changed.', 'info'); return; }
+      if (exporting) exporting = { kind: 'word', stage: 'build', text: 'Building the Word document…' };
+      await new Promise(r => setTimeout(r, 30));
+      const result = await buildDocx({ title: book.title, sections: indexes.map(i => ({ title: docName(i), type: book.sections[i].type, markdown: docText(i), columns: sectionLayouts[i].columns, start: sectionLayouts[i].start })), layout, images, includeToc: wordToc, geometry: wordGeometry() });
+      if (wordCancelled) { say('Word export cancelled; no file was written or changed.', 'info'); return; }
+      if (exporting) exporting = { kind: 'word', stage: 'finish', text: 'Saving the file…' };
+      const out = await invoke<{ path: string; bytes: number }>('docx_write', result.bytes, { headers: { 'x-dest': encodeURIComponent(chosen.path), 'x-overwrite': chosen.existed ? '1' : '0' } });
+      const kb = out.bytes > 1048576 ? (out.bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(out.bytes / 1024)) + ' KB';
+      exportNotes = result.warnings;
+      say(`Exported ${result.stats.sections} document${result.stats.sections === 1 ? '' : 's'} to Word (${result.stats.paragraphs} paragraphs, ${result.stats.tables} table${result.stats.tables === 1 ? '' : 's'}, ${result.stats.images} picture${result.stats.images === 1 ? '' : 's'}, ${kb}): ${out.path}. ${result.warnings.length} compatibility note${result.warnings.length === 1 ? '' : 's'} are listed in the Publishing center.`, result.warnings.length ? 'warn' : 'ok');
+    } catch (error) { say(`Word export failed. ${String(error)}`, 'error'); }
+    finally { exporting = null; }
+  }
+  let exportNotes = $state<string[]>([]);
+
   async function openPdf(event: Event) {
     const file = (event.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
@@ -822,13 +1014,50 @@
 {#snippet librarySection()}
       <div class="dashboard-heading"><h2>Publication library</h2><div class="toolbar"><button disabled={busy} onclick={changeLibraryLocation} title="Choose the folder that holds your books" aria-label="Select or change library location"><FolderOpen size={15}/> {library ? 'Change Library Location' : 'Select Library Location'}</button><button disabled={busy} onclick={refreshLibrary} title="Scan the library folder again" aria-label="Refresh library"><RefreshCw size={15}/> Refresh Library</button></div></div>
       {#if libraryNote}<p class="banner error" role="alert">{libraryNote}</p>{/if}
+      {#if dialogWait}<p class="banner warn" role="status">{dialogWait} It may have opened behind this window. <button onclick={stopWaiting}>Stop waiting</button></p>{/if}
+      {#if scanInfo}<p class="banner" role="status" data-testid="scan-info">{#if scanning}<RefreshCw size={14} class="spin"/>{/if} {scanInfo}</p>{/if}
       {#if library}
         <p class="muted">{library.root}</p>
-        <div class="book-grid">{#each library.books as entry (entry.root)}<button disabled={busy} onclick={()=>switchBook(entry.root)}><div class="book-cover"><BookOpen size={30}/><span>CINDRIX IMPRINT</span></div><strong>{entry.title}</strong><span>Book package <ChevronRight size={14}/></span></button>{/each}</div>
-        {#if !library.books.length}<p class="muted">No valid book packages were found in this folder.</p>{/if}
+        <div class="book-grid">{#each library.books as entry (entry.root)}<button disabled={busy} onclick={()=>switchBook(entry.root)}><div class="book-cover"><BookOpen size={30}/><span>CINDRIX IMPRINT</span></div><strong>{entry.title}</strong><span>{entry.rel || 'Book package'} <ChevronRight size={14}/></span></button>{/each}</div>
+        {#if !library.books.length && !library.candidates.length}<p class="muted">No Imprint books and no Markdown files were found in this folder.</p>{/if}
+        {#if library.candidates.length}
+          <h3 class="cand-h">Folders with Markdown that are not Imprint books yet</h3>
+          <p class="muted">Nothing is imported automatically and your files are never changed. Choose Import to select the chapters and review pictures first.</p>
+          <ul class="cand-list">{#each library.candidates as c (c.root)}<li><span><strong>{c.rel || '(library folder)'}</strong> <span class="muted">{c.mdFiles} Markdown file{c.mdFiles===1?'':'s'}</span></span><button disabled={busy} onclick={()=>startImport(c.root)}>Import…</button></li>{/each}</ul>
+        {/if}
         {#each library.warnings as warning}<p class="banner warn"><TriangleAlert size={14}/> {warning}</p>{/each}
       {:else}<div class="empty-library"><LibraryBig size={30}/><p>No library location is set. Select a folder that holds your books.</p><button onclick={changeLibraryLocation}>Select Library Location</button><button onclick={()=>view='workspace'}>Explore sample workspace</button></div>{/if}
 {/snippet}
+{#if imp}
+  <div class="modal-backdrop" role="presentation">
+    <div class="modal import" role="dialog" aria-modal="true" aria-label="Import manuscript">
+      <h3>Import an existing manuscript</h3>
+      <p class="muted">{imp.report.root}</p>
+      <p><strong>Your files are not changed.</strong> Imprint adds only <code>book.json</code> and <code>.imprint/book.css</code> to this folder. Chapters and pictures stay where they are.</p>
+      <div class="imp-meta"><label>Book title<input bind:value={imp.title} maxlength="160"></label><label>Author<input bind:value={imp.author}></label></div>
+      <p class="muted">{imp.picks.filter(p=>p.on).length} of {imp.picks.length} Markdown files selected, in reading order. Use the arrows to reorder. Unselected files are ignored.{#if imp.report.truncated} The folder is very large; only part of it was scanned.{/if}</p>
+      <ul class="imp-files">{#each imp.picks as pick, i (pick.path)}
+        {@const f = impFile(pick.path)}
+        <li class:off={!pick.on}>
+          <input type="checkbox" aria-label={`Include ${pick.path}`} bind:checked={pick.on}>
+          <div class="imp-main"><input class="imp-title" aria-label={`Title of ${pick.path}`} bind:value={pick.title}><span class="muted">{pick.path} · {f?.words ?? 0} words{#if f?.images.length} · {f.images.length} picture ref{f.images.length===1?'':'s'}{/if}</span>
+            {#if f?.overlaps.length}<span class="imp-warn">Looks like a consolidated manuscript: it repeats the chapter titles of {f.overlaps.length} other file{f.overlaps.length===1?'':'s'}. Selecting it together with them would duplicate that text.</span>{/if}</div>
+          <div class="imp-order"><button class="icon-btn" aria-label={`Move ${pick.path} up`} disabled={i===0} onclick={()=>movePick(i,-1)}><ArrowUp size={13}/></button><button class="icon-btn" aria-label={`Move ${pick.path} down`} disabled={i===imp.picks.length-1} onclick={()=>movePick(i,1)}><ArrowDown size={13}/></button></div>
+        </li>{/each}</ul>
+      <div class="imp-report" role="status">
+        <p>{imp.report.imageFiles.length} picture file{imp.report.imageFiles.length===1?'':'s'} found in the folder. References are resolved from the Markdown file that uses them.</p>
+        {#if impIssues.consolidated.length}<p class="banner warn"><TriangleAlert size={14}/> Selected consolidated file: {impIssues.consolidated.join(', ')}</p>{/if}
+        {#if impIssues.missing.length}<p class="banner warn"><TriangleAlert size={14}/> {impIssues.missing.length} picture reference{impIssues.missing.length===1?'':'s'} point to a file that was not found (shown as missing; the import still works): {impIssues.missing.slice(0,6).join('; ')}{impIssues.missing.length>6?'; …':''}</p>{/if}
+        {#if impIssues.outside.length}<p class="banner warn"><TriangleAlert size={14}/> {impIssues.outside.length} reference{impIssues.outside.length===1?'':'s'} point outside this folder and are not used: {impIssues.outside.slice(0,4).join('; ')}</p>{/if}
+        {#if impIssues.remote}<p class="muted">{impIssues.remote} web picture reference{impIssues.remote===1?'':'s'} are left as they are (Imprint works offline).</p>{/if}
+        {#if imp.report.unsupported.length}<p class="muted">Not imported (not Markdown): {imp.report.unsupported.slice(0,8).join(', ')}{imp.report.unsupported.length>8?`, and ${imp.report.unsupported.length-8} more`:''}</p>{/if}
+        {#if imp.report.skipped.length}<p class="muted">Skipped: {imp.report.skipped.slice(0,4).join('; ')}</p>{/if}
+      </div>
+      {#if imp.note}<p class="banner error" role="alert">{imp.note}</p>{/if}
+      <div class="toolbar"><button disabled={imp.working} onclick={()=>imp=null}>Cancel</button><button class="primary" disabled={imp.working || !imp.picks.some(p=>p.on)} onclick={confirmImport}>{imp.working?'Importing…':'Import and open'}</button></div>
+    </div>
+  </div>
+{/if}
 {#if view==='library'}
   <main class="dashboard"><div class="dashboard-inner"><div class="eyebrow">YOUR BOOKS</div><h1>Library</h1>{@render librarySection()}</div></main>
 {:else if view==='dashboard'}
@@ -842,7 +1071,10 @@
         <button disabled={busy} onclick={()=>{collectionMode=true;creating=true;}}><LibraryBig size={26}/><strong>New collection</strong><span>Create a sample series of 12 books</span></button>
         <button disabled={busy} onclick={openBook}><FolderOpen size={26}/><strong>Open book</strong><span>Continue an existing book package</span></button>
         <button disabled={busy} onclick={openLibrary}><BookOpen size={26}/><strong>Open Library</strong><span>Show the books in your library</span></button>
+        <button disabled={busy} onclick={importFolder}><FolderOpen size={26}/><strong>Import manuscript folder</strong><span>Use Markdown chapters and pictures where they already are</span></button>
+        <button disabled={busy} onclick={importFile}><FilePlus size={26}/><strong>Open Markdown file</strong><span>Open a single .md file from any folder</span></button>
       </div>
+      {#if dialogWait}<p class="banner warn" role="status">{dialogWait} It may have opened behind this window. <button onclick={stopWaiting}>Stop waiting</button></p>{/if}
       {@render librarySection()}
     </div>
   </main>
@@ -895,11 +1127,31 @@
   <div class="publish-grid">
     <section><h2>Rendering engine</h2><p>Paged.js: {renderStatus}</p><p class="muted">Open the live preview to initialize and compose the publication.</p><button onclick={()=>{view='workspace';refreshPreview();}}>Render preview</button></section>
     <section><h2>Publication checks</h2><p>Checks the saved book package on disk.</p><button disabled={!root||busy} onclick={validateBook}>Validate book</button></section>
-    <section><h2>PDF output</h2><p>PDF export is unavailable in this development build. Existing PDFs can be opened in the PDF viewer.</p><div class="toolbar"><button class="primary" disabled>Export PDF</button><button disabled>Export section</button></div></section>
+    <section><h2>PDF output</h2><p>Writes the pages exactly as the live preview lays them out (including unsaved edits) to a PDF file. Works offline. Existing PDFs can be opened in the PDF viewer.</p><div class="toolbar"><button class="primary" disabled={!!exporting} onclick={()=>exportPdf()}>Export PDF</button><button disabled={!!exporting||!book.sections.length} title="Exports the section open in the editor on its own; page numbers start at 1" onclick={()=>exportPdf(selected)}>Export current section</button></div></section>
+    <section><h2>Print production</h2><p>Choose the printer or platform this book is for. The book is checked against that printer's published requirements while you write; the final PDF check remains separate. Digital distribution applies no printer rules.</p>
+      <label>Printer profile <select aria-label="Printer profile" value={print.profileId} onchange={(e)=>{ const id=e.currentTarget.value; const next=effectiveProfile(profileById(id), DEFAULT_PRINT); const ch=profileChanges(next); if(ch.length){ pendingProfile=id; } else { void setPrint({profileId:id}); } e.currentTarget.value=print.profileId; }}>{#each BUILT_IN_PROFILES as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</select></label>
+      {#if pendingProfile}{@const next=profileById(pendingProfile)}<div class="banner warn" role="alert"><div><strong>Change to {next.name}?</strong><ul>{#each profileChanges(effectiveProfile(next, DEFAULT_PRINT)) as c}<li>{c}</li>{/each}</ul><p>Your manuscript text is not changed.</p></div><div class="toolbar"><button class="primary" onclick={()=>{const id=pendingProfile!; pendingProfile=null; void setPrint({profileId:id, bleed:null, minPpi:null, maxInk:null});}}>Apply profile</button><button onclick={()=>pendingProfile=null}>Keep current</button></div></div>{/if}
+      {#if print.profileId !== 'digital'}
+        <details open><summary>Publication settings (overrides; the profile itself is not modified)</summary>
+          <div class="grid2"><label>Trim width (in)<input type="number" step="0.01" min="2" max="20" value={print.trimW ?? ''} onchange={(e)=>void setPrint({trimW:numOrNull(e.currentTarget.value)})}/></label><label>Trim height (in)<input type="number" step="0.01" min="2" max="30" value={print.trimH ?? ''} onchange={(e)=>void setPrint({trimH:numOrNull(e.currentTarget.value)})}/></label>
+          <label>Inside margin (in)<input type="number" step="0.025" min="0" max="3" value={print.inside ?? ''} onchange={(e)=>void setPrint({inside:numOrNull(e.currentTarget.value)})}/></label><label>Outside margin (in)<input type="number" step="0.025" min="0" max="3" value={print.outside ?? ''} onchange={(e)=>void setPrint({outside:numOrNull(e.currentTarget.value)})}/></label>
+          <label>Bleed (in, blank = profile)<input type="number" step="0.005" min="0" max="1" value={print.bleed ?? ''} onchange={(e)=>void setPrint({bleed:numOrNull(e.currentTarget.value)})}/></label><label>Minimum artwork ppi (blank = profile)<input type="number" step="1" min="36" max="1200" value={print.minPpi ?? ''} onchange={(e)=>void setPrint({minPpi:numOrNull(e.currentTarget.value)})}/></label></div></details>
+        <div class="print-summary" role="status" aria-live="polite"><strong>Print readiness:</strong> {printReady.errors} blocking, {printReady.warnings} warning{printReady.warnings===1?'':'s'}, {printReady.pending} awaiting the final PDF check, {printReady.unverifiable} not verifiable yet, {printReady.ok} passed.</div>
+        <label><input type="checkbox" aria-label="Show print guides in the preview" bind:checked={showGuides}/> Show print guides in the preview (trim edge, margins, binding gutter{printProfile.safeMargin!==null?', safe area':''}). The preview is drawn at trim size, so bleed is not shown there; guides are never exported.</label>
+        <ul class="findings" aria-label="Print readiness checks">{#each printFindings as f (f.id + (f.where ?? '') + f.message)}<li class={'finding ' + f.level}><span class="badge">{({ok:'Passed',warn:'Warning',error:'Blocking',pending:'Awaiting PDF',unverifiable:'Cannot verify'} as const)[f.level]}</span> {f.message}{#if f.fix} <em>{f.fix}</em>{/if}</li>{/each}</ul>
+        {#if printProfile.notes.length || printProfile.sources.length}<details><summary>About this profile</summary><ul>{#each printProfile.notes as n}<li>{n}</li>{/each}</ul>{#each printProfile.sources as src}<p class="muted">Source: {src.url} (checked {src.verified}{src.note ? ', ' + src.note : ''})</p>{/each}</details>{/if}
+        {#if printProfile.standard==='x1a'||printProfile.standard==='x4'||printProfile.color==='cmyk'||printProfile.maxInk!==null||printProfile.blackTextPt!==null}<div class="banner warn" role="note"><div><strong>External conversion or verification needed.</strong> Imprint writes RGB PDFs with trim and bleed boxes. This profile also asks for {[printProfile.standard==='x1a'?'PDF/X-1a:2001':printProfile.standard==='x4'?'PDF/X-4':'', printProfile.color==='cmyk'?'CMYK colour':'', printProfile.maxInk!==null?`an ink limit of ${printProfile.maxInk}%`:'', printProfile.blackTextPt!==null?'pure-black small text':''].filter(Boolean).join(', ')}. Convert the exported PDF with a tool that supports it and check it with the printer's own file check; Imprint does not claim these are met.</div></div>{/if}
+        <div class="toolbar"><button class="primary" disabled={!!exporting||printReady.errors>0||printProfile.standard==='none'} title={printReady.errors ? 'Blocked: fix the blocking checks above first.' : 'Writes the PDF at trim size plus bleed with trim and bleed boxes. Colours stay RGB; PDF/X conversion is external.'} onclick={()=>exportPdf(null,true)}>Export print PDF (trim and bleed boxes)</button></div>
+      {/if}</section>
+    <section><h2>Word document (.docx)</h2><p>Writes an editable Microsoft Word file from your Markdown: headings, lists, tables, pictures, breaks, columns, headers, page numbers and styles. Microsoft Word is not needed to create it. Word paginates differently from the preview, and anything that cannot be carried over is listed below.</p>
+      <div class="word-pick" role="group" aria-label="Documents to export to Word">{#each book.sections as sec, i (sec.path)}<label><input type="checkbox" checked={wordPick[i] !== false} onchange={(e)=>wordPick={...wordPick,[i]:(e.currentTarget as HTMLInputElement).checked}}/> {docName(i)}</label>{/each}</div>
+      <label><input type="checkbox" bind:checked={wordToc}/> Include an updateable table of contents</label>
+      <div class="toolbar"><button class="primary" disabled={!!exporting||!book.sections.length} onclick={()=>exportWord(book.sections.map((_,i)=>i).filter(i=>wordPick[i]!==false))}>Export selected to Word</button><button disabled={!!exporting||!book.sections.length} title="Exports the document open in the editor on its own" onclick={()=>exportWord([selected])}>Export current chapter</button></div>
+      {#if exportNotes.length}<div class="banner warn" role="status"><ul>{#each exportNotes as n}<li>{n}</li>{/each}</ul></div>{/if}</section>
   </div></div></main>
 {/if}
 <div class="workspace-shell" hidden={view!=='workspace'}>
-<div class="workspace-toolbar"><div class="toolbar"><button aria-label="Toggle library" aria-pressed={sidebar} onclick={()=>sidebar=!sidebar}><PanelLeft size={17}/></button><strong>{book.title}</strong><span class="muted">/ Manuscript</span></div><div class="toolbar"><button disabled={saving} title={root?'Save current document (Ctrl+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save current document" onclick={saveCurrent}><Save size={16}/> Save</button><button disabled={saving} title={root?'Save all modified documents (Ctrl+Shift+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save all modified documents" onclick={saveAll}><SaveAll size={16}/> Save All{dirtyDocs.length?` (${dirtyDocs.length})`:''}</button><button title="Save a copy of this document, including unsaved text, to a file you choose" aria-label="Save a draft copy" onclick={downloadDraft}><FileDown size={16}/> Draft</button><button title="Refresh the page preview now (it also updates by itself while you type)" aria-label="Refresh page preview" onclick={refreshPreview}><RefreshCw size={16}/> Render</button><button class="primary" disabled title="PDF export is unavailable in this development build">Export PDF</button><button aria-label="Toggle preview" aria-pressed={preview} onclick={()=>preview=!preview}><PanelRight size={17}/></button></div></div>
+<div class="workspace-toolbar"><div class="toolbar"><button aria-label="Toggle library" aria-pressed={sidebar} onclick={()=>sidebar=!sidebar}><PanelLeft size={17}/></button><strong>{book.title}</strong><span class="muted">/ Manuscript</span></div><div class="toolbar"><button disabled={saving} title={root?'Save current document (Ctrl+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save current document" onclick={saveCurrent}><Save size={16}/> Save</button><button disabled={saving} title={root?'Save all modified documents (Ctrl+Shift+S)':'The bundled sample cannot be saved - create or open a book'} aria-label="Save all modified documents" onclick={saveAll}><SaveAll size={16}/> Save All{dirtyDocs.length?` (${dirtyDocs.length})`:''}</button><button title="Save a copy of this document, including unsaved text, to a file you choose" aria-label="Save a draft copy" onclick={downloadDraft}><FileDown size={16}/> Draft</button><button class="primary" disabled={!!exporting} title="Write the publication to a PDF file" aria-label="Export PDF" onclick={()=>exportPdf()}>Export PDF</button><button title="Refresh the page preview now (it also updates by itself while you type)" aria-label="Refresh page preview" onclick={refreshPreview}><RefreshCw size={16}/> Render</button><button aria-label="Toggle preview" aria-pressed={preview} onclick={()=>preview=!preview}><PanelRight size={17}/></button></div></div>
 <div class="workspace">
   {#if sidebar}
     <aside class="library">
@@ -1028,12 +1280,12 @@
         {/if}
         {#if pageError}<div class="banner error" role="alert"><TriangleAlert size={14}/> <span>The page preview could not be rendered: {pageError}</span> <button onclick={refreshPreview}>Try again</button></div>{/if}
         <div class="page-host" bind:this={previewHost}></div>
-        <div class="page-info" role="status"><span>{pageInfo ? pageInfo + scopeNote + scopeWhy + (bookNote ? ' · ' + bookNote : '') : 'Pages update as you type. PDF export is not available in this development build.'}</span>
+        <div class="page-info" role="status"><span>{pageInfo ? pageInfo + scopeNote + scopeWhy + (bookNote ? ' · ' + bookNote : '') : 'Pages update as you type. Use Export PDF to write these pages to a PDF file.'}</span>
           <label class="scope" title="Long books are previewed one chapter at a time; page numbers are continuous across the book."> Preview <select bind:value={scopeMode} aria-label="Preview scope"><option value="auto">Auto</option><option value="book">Whole book</option><option value="chapter">Active chapter</option></select></label></div>
       {:else if pdfData}
         {#key pdfData}<PdfViewer data={pdfData}/>{/key}
       {:else}
-        <div class="preview-empty"><div class="paper"><span>IMPRINT</span><strong>PDF<br>VIEWER</strong><hr><p>Open an existing PDF to inspect its pages.</p></div><p class="banner warn">PDF export is not available in this development build. The Pages tab shows a live preview of your manuscript.</p></div>
+        <div class="preview-empty"><div class="paper"><span>IMPRINT</span><strong>PDF<br>VIEWER</strong><hr><p>Open an existing PDF to inspect its pages.</p></div><p class="banner">Export PDF writes your manuscript to a PDF file. The Pages tab shows a live preview of it.</p></div>
       {/if}
     </aside>
   {/if}
@@ -1041,6 +1293,9 @@
 
 </div>
 <div class="app-status {messageKind}" role="status"><span>{renderStatus==='Rendering'?'Rendering…':busy?'Working…':saving?'Saving…':dirty?'Unsaved changes':'Ready'}</span><span class="msg">{message}</span></div>
+{#if exporting}
+  <div class="modal-backdrop" role="presentation"><div class="modal" role="dialog" aria-modal="true" aria-label={exporting.kind==='word'?'Exporting Word document':'Exporting PDF'}><h3>{exporting.kind==='word'?'Exporting Word document':'Exporting PDF'}</h3><p role="status" aria-live="polite">{exporting.text}</p><div class="progress" aria-hidden="true"><span></span></div><p class="muted">The manuscript is not changed. You can cancel; no partial file is left behind.</p><div class="toolbar"><button disabled={exporting.stage==="cancel"} onclick={cancelExport}>Cancel export</button></div></div></div>
+{/if}
 {#if aLib}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div class="modal-backdrop" role="presentation" onkeydown={(e)=>{if(e.key==='Escape')aLib=null;}}>

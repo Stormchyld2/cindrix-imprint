@@ -57,7 +57,10 @@ Small and reversible, listed so the owner can object.
 | Library folder selection, refresh, open books, remembered location | Works on Windows (owner test); Library view reworked, see defect W-04 |
 | Live paginated page preview (Paged.js), source mapping, image tools, Homebrewery-derived syntax and snippets | Verified in Chromium with mocked Tauri; **failed in the Windows app** (defect W-01); fix awaiting owner retest |
 | PDF viewer | Opens existing PDFs |
-| PDF export, PDF engine | Not implemented (WebView2 export is a future task) |
+| PDF export | Implemented and self-verified natively on branch `feature/pdf-export` (WebView2 print-to-PDF of the Paged.js layout; native run 51911160789 at dbab501: preview, artwork and PDF scripts all PASSED, Letter/A4/A5, 180-page book 180=180 pages in reading order, offline). Not independently verified, not owner accepted. See `docs/PDF-EXPORT.md`, `docs/OWNER-ACCEPTANCE-CHECKLIST.md`. Not on the PR 1 branch |
+| Print production (profiles, readiness, guides, print PDF with bleed and boxes) | Implemented and self-verified natively (run 51973067808). Not PDF/X, not CMYK; those need external conversion and verification (owner decision 2026-12-26). |
+| Word (.docx) export | Implemented and self-verified natively; opened by LibreOffice (not Microsoft Word). Real Word check is on the owner checklist. |
+| Export from the production portable executable | Automated in CI through the real Save dialog (run 51970905578 PASSED); owner confirmation pending |
 | Windows acceptance | Not yet accepted |
 
 ## Windows acceptance defects (first owner test)
@@ -136,3 +139,6 @@ Baseline 0afbba3 on PR 1 (unmerged). Detail, method and matrix: `docs/REMEDIATIO
 | PR 1 mergeability | Conflict with main resolved 2026-12-26 by merge eb3189b keeping the superset workflow; automatic PR checks verified (run 51893257113). PR remains unmerged |
 | Independent verification (Atlas), manual Windows acceptance (Jay) | Not done |
 | RP02-IV-01 (Atlas): restart phase re-seeded library/shared settings | Resolved in the validation build (d80c30e, f1f9a9b); rerun passed; awaiting Atlas's re-check |
+
+### IMP-007 — manuscript discovery and import (2026-12-27, branch feature/pdf-export, PR 2 unmerged)
+Detail: `docs/MANUSCRIPT-IMPORT.md`. Implemented: read-only recursive discovery, import that adds only `book.json` and `.imprint/book.css`, per-document relative picture resolution (preview, PDF, Word, print readiness), nested library scan with not-yet-imported folders, visible refresh/scan reports, dialogs parented to the window with "Stop waiting". Self-verified: cargo (47), vitest (105), Chromium (mocked), native Windows run recorded in the development log. Not independently verified; not owner accepted. Open: owner acceptance with the owner's own publication folder; native folder/file dialogs are not script-drivable.

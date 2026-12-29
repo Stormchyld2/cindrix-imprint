@@ -1,13 +1,13 @@
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::{Path, PathBuf, Component}, collections::HashSet};
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Debug)]
 #[serde(rename_all="camelCase")]
-struct Book { schema_version: u32, id: String, title: String, css: String, sections: Vec<Section>, #[serde(default)] layout: Option<serde_json::Value>, #[serde(default)] stylesheet: Option<serde_json::Value> }
-#[derive(Deserialize, Serialize)]
-struct Section { path: String, r#type: String, #[serde(default)] title: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] columns: Option<u8>, #[serde(default, skip_serializing_if = "Option::is_none")] start: Option<String> }
-#[derive(Serialize)]
-pub struct Loaded { book: Book, drafts: Vec<String>, stylesheet: String, root: String, manifest: String }
+pub struct Book { schema_version: u32, id: String, title: String, css: String, pub sections: Vec<Section>, #[serde(default)] layout: Option<serde_json::Value>, #[serde(default)] stylesheet: Option<serde_json::Value>, #[serde(default)] print: Option<serde_json::Value> }
+#[derive(Deserialize, Serialize, Debug)]
+pub struct Section { pub path: String, r#type: String, #[serde(default)] pub title: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] columns: Option<u8>, #[serde(default, skip_serializing_if = "Option::is_none")] start: Option<String> }
+#[derive(Serialize, Debug)]
+pub struct Loaded { pub book: Book, pub drafts: Vec<String>, pub stylesheet: String, pub root: String, pub manifest: String }
 
 fn resolve(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let path = Path::new(relative);
@@ -36,6 +36,7 @@ fn read_book(root: &Path) -> Result<Book, String> {
     }
     Ok(book)
 }
+pub fn load_book(root: &Path) -> Result<Loaded, String> { load(root) }
 fn load(root: &Path) -> Result<Loaded, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let book = read_book(&root)?;
@@ -48,8 +49,8 @@ fn load(root: &Path) -> Result<Loaded, String> {
 #[tauri::command]
 pub fn reload_book(root: String) -> Result<Loaded, String> { load(Path::new(&root)) }
 #[tauri::command]
-pub async fn open_book() -> Result<Option<Loaded>, String> {
-    let selected = rfd::AsyncFileDialog::new().set_title("Open book folder containing book.json").pick_folder().await;
+pub async fn open_book(window: tauri::WebviewWindow) -> Result<Option<Loaded>, String> {
+    let selected = rfd::AsyncFileDialog::new().set_title("Open book folder containing book.json").set_parent(&window).pick_folder().await;
     selected.map(|folder| load(folder.path())).transpose()
 }
 #[derive(Serialize, Debug)]
@@ -148,8 +149,8 @@ pub(crate) fn create_package(parent: &Path, title: &str, author: &str, template:
     result.map_err(|e| format!("Creation incomplete at {}: {e}. Existing files were not overwritten; inspect the new folder before retrying.",root.display()))
 }
 #[tauri::command]
-pub async fn create_book(title: String, author: String, template: String, page_size: String) -> Result<Option<Loaded>, String> {
-    let selected = rfd::AsyncFileDialog::new().set_title("Choose parent folder for new book").pick_folder().await;
+pub async fn create_book(window: tauri::WebviewWindow, title: String, author: String, template: String, page_size: String) -> Result<Option<Loaded>, String> {
+    let selected = rfd::AsyncFileDialog::new().set_title("Choose parent folder for new book").set_parent(&window).pick_folder().await;
     selected.map(|folder| create_package(folder.path(), &title, &author, &template, &page_size)).transpose()
 }
 
@@ -224,6 +225,13 @@ pub fn update_manifest_inner(root: &str, expected: &str, patch: &serde_json::Val
         let margin = l["margin"].as_f64();
         if margin.is_some_and(|m| !(0.25..=2.0).contains(&m)) { return Err("Invalid layout".into()); }
         manifest["layout"] = serde_json::json!({"columns":columns,"columnGap":gap,"columnRule":l["columnRule"].as_bool().unwrap_or(false),"chapterStart":start,"pageSize":size,"margin":margin});
+    }
+    if let Some(pr) = patch.get("print") {
+        // Printer profile choice and the publication's own overrides. The preset profiles live in the app; only the id and the overrides are stored here.
+        let id = pr["profileId"].as_str().unwrap_or("digital");
+        if id.is_empty() || id.len() > 80 || !id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') { return Err("Invalid printer profile".into()); }
+        let num = |k: &str, lo: f64, hi: f64| -> Result<Option<f64>, String> { match pr.get(k) { None => Ok(None), Some(v) if v.is_null() => Ok(None), Some(v) => match v.as_f64() { Some(n) if (lo..=hi).contains(&n) => Ok(Some(n)), _ => Err(format!("Invalid print setting: {k}")) } } };
+        manifest["print"] = serde_json::json!({"profileId":id,"trimW":num("trimW",2.0,20.0)?,"trimH":num("trimH",2.0,30.0)?,"bleed":num("bleed",0.0,1.0)?,"inside":num("inside",0.0,3.0)?,"outside":num("outside",0.0,3.0)?,"minPpi":num("minPpi",36.0,1200.0)?,"maxInk":num("maxInk",100.0,400.0)?});
     }
     if let Some(c) = patch.get("stylesheet") {
         if c.is_null() || c.as_str() == Some("default") { manifest["stylesheet"] = serde_json::json!("default"); }
@@ -380,35 +388,72 @@ pub fn validate_book(root: String) -> Result<String,String> {
 }
 
 #[derive(Serialize)]
-struct LibraryEntry { id: String, title: String, root: String }
+struct LibraryEntry { id: String, title: String, root: String, /** Folder relative to the library, `/` separated ("" when the library folder itself is the book). */ rel: String }
 #[derive(Serialize)]
-pub struct Library { root: String, books: Vec<LibraryEntry>, warnings: Vec<String> }
+struct Candidate { root: String, rel: String, md_files: usize }
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Library { root: String, books: Vec<LibraryEntry>, warnings: Vec<String>, /** Folders with Markdown files that are not Imprint books yet; never imported automatically. */ candidates: Vec<Candidate>, folders_scanned: usize }
+const LIBRARY_DEPTH: usize = 4;
 fn scan_library(parent: &Path) -> Result<Library,String> {
-    let parent = parent.canonicalize().map_err(|e| e.to_string())?;
+    let parent = parent.canonicalize().map_err(|e| format!("The library folder cannot be opened: {e}"))?;
     let mut books = Vec::new();
     let mut warnings = Vec::new();
+    let mut candidates = Vec::new();
     let mut ids = HashSet::new();
-    let mut entries = fs::read_dir(&parent).map_err(|e| e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())?;
-    entries.sort_by_key(|e| e.file_name());
-    for entry in entries {
-        if !entry.file_type().map_err(|e| e.to_string())?.is_dir() { continue; }
-        let path = entry.path().canonicalize().map_err(|e| e.to_string())?;
-        if !path.starts_with(&parent) || !path.join("book.json").exists() { continue; }
-        match read_book(&path) {
-            Ok(book) => {
-                if !ids.insert(book.id.clone()) { warnings.push(format!("Duplicate book ID {} at {}",book.id,path.display())); continue; }
-                if let Some(root) = path.to_str() { books.push(LibraryEntry { id:book.id,title:book.title,root:root.into() }); }
-                else { warnings.push(format!("Unsupported folder name: {}",path.display())); }
+    let mut scanned = 0usize;
+    // Depth-first over folders, at most LIBRARY_DEPTH levels; a folder with a book.json is a book and is not searched inside.
+    fn visit(dir: &Path, parent: &Path, depth: usize, books: &mut Vec<LibraryEntry>, warnings: &mut Vec<String>, candidates: &mut Vec<Candidate>, ids: &mut HashSet<String>, scanned: &mut usize) {
+        *scanned += 1;
+        let rel = dir.strip_prefix(parent).ok().map(|r| r.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/")).unwrap_or_default();
+        if dir.join("book.json").is_file() {
+            match read_book(dir) {
+                Ok(book) => {
+                    if !ids.insert(book.id.clone()) { warnings.push(format!("Duplicate book ID {} at {}", book.id, crate::manuscripts::display(dir))); return; }
+                    match dir.to_str() { Some(root) => books.push(LibraryEntry { id: book.id, title: book.title, root: root.into(), rel }), None => warnings.push(format!("Unsupported folder name: {}", dir.display())) }
+                }
+                Err(e) => warnings.push(format!("{}: {e}", crate::manuscripts::display(dir))),
             }
-            Err(e) => warnings.push(format!("{}: {e}",path.display())),
+            return;
         }
+        // A folder whose whole subtree holds no book is one candidate publication (however deeply its chapters are nested).
+        let (md, has_book) = subtree(dir, 0);
+        if !has_book {
+            if md > 0 && candidates.len() < 60 { candidates.push(Candidate { root: crate::manuscripts::display(dir), rel, md_files: md }); }
+            return;
+        }
+        let Ok(rd) = fs::read_dir(dir) else { warnings.push(format!("{} cannot be read", crate::manuscripts::display(dir))); return };
+        let mut subdirs = vec![];
+        for e in rd.flatten() {
+            let Ok(ft) = e.file_type() else { continue };
+            let name = e.file_name().to_string_lossy().to_string();
+            if ft.is_symlink() || name.starts_with('.') || name.eq_ignore_ascii_case("node_modules") { continue; }
+            if ft.is_dir() { subdirs.push(e.path()); }
+        }
+        if depth >= LIBRARY_DEPTH { return; }
+        subdirs.sort_by(|a, b| crate::manuscripts::natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
+        for d in subdirs { if let Ok(c) = d.canonicalize() { if c.starts_with(parent) { visit(&c, parent, depth + 1, books, warnings, candidates, ids, scanned); } } }
     }
+    /// (Markdown files, contains a book.json) anywhere below `dir`, skipping hidden folders, node_modules and links.
+    fn subtree(dir: &Path, depth: usize) -> (usize, bool) {
+        let (mut md, mut book) = (0usize, false);
+        let Ok(rd) = fs::read_dir(dir) else { return (0, false) };
+        for e in rd.flatten() {
+            let Ok(ft) = e.file_type() else { continue };
+            let name = e.file_name().to_string_lossy().to_string();
+            if ft.is_symlink() || name.starts_with('.') || name.eq_ignore_ascii_case("node_modules") { continue; }
+            if ft.is_dir() { if depth < 12 { let (m, b) = subtree(&e.path(), depth + 1); md += m; book |= b; } }
+            else if ft.is_file() { if name == "book.json" { book = true; } else if crate::manuscripts::is_md(&name) { md += 1; } }
+        }
+        (md, book)
+    }
+    visit(&parent, &parent, 0, &mut books, &mut warnings, &mut candidates, &mut ids, &mut scanned);
     books.sort_by(|a,b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
-    Ok(Library {root:parent.to_str().ok_or("Non-UTF8 library root")?.into(),books,warnings})
+    Ok(Library { root: crate::manuscripts::display(&parent), books, warnings, candidates, folders_scanned: scanned })
 }
 #[tauri::command]
-pub async fn open_library() -> Result<Option<Library>,String> {
-    let selected = rfd::AsyncFileDialog::new().set_title("Choose book library folder").pick_folder().await;
+pub async fn open_library(window: tauri::WebviewWindow) -> Result<Option<Library>,String> {
+    let selected = rfd::AsyncFileDialog::new().set_title("Choose book library folder").set_parent(&window).pick_folder().await;
     selected.map(|folder| scan_library(folder.path())).transpose()
 }
 #[tauri::command]
@@ -457,8 +502,8 @@ pub fn config_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 pub fn load_library(app: tauri::AppHandle) -> Result<Option<Library>, String> { load_remembered_library(&config_dir(&app)?) }
 /// Native folder picker; remembers the chosen folder.
 #[tauri::command]
-pub async fn choose_library_location(app: tauri::AppHandle) -> Result<Option<Library>, String> {
-    let selected = rfd::AsyncFileDialog::new().set_title("Choose the folder that contains your book folders").pick_folder().await;
+pub async fn choose_library_location(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<Option<Library>, String> {
+    let selected = rfd::AsyncFileDialog::new().set_title("Choose the folder that contains your book folders").set_parent(&window).pick_folder().await;
     let dir = config_dir(&app)?;
     selected.map(|folder| remember_library(&dir, folder.path())).transpose()
 }
@@ -466,9 +511,9 @@ pub async fn choose_library_location(app: tauri::AppHandle) -> Result<Option<Lib
 #[derive(Serialize)]
 pub struct CollectionResult { library: Library, created: Vec<String>, errors: Vec<String> }
 #[tauri::command]
-pub async fn create_collection(author:String,page_size:String) -> Result<Option<CollectionResult>,String> {
+pub async fn create_collection(window: tauri::WebviewWindow, author:String,page_size:String) -> Result<Option<CollectionResult>,String> {
     let titles:Vec<String>=serde_json::from_str(include_str!("../../templates/sample-series.json")).map_err(|e| e.to_string())?;
-    let selected=rfd::AsyncFileDialog::new().set_title("Choose parent folder for the sample series").pick_folder().await;
+    let selected=rfd::AsyncFileDialog::new().set_title("Choose parent folder for the sample series").set_parent(&window).pick_folder().await;
     let Some(folder)=selected else {return Ok(None)};
     let parent=folder.path().canonicalize().map_err(|e| e.to_string())?;
     let root=parent.join("sample-series");
@@ -572,6 +617,20 @@ mod tests {
         let second=scan_library(dir.path()).unwrap();
         assert_eq!(second.books.len(),1);
         assert_eq!(second.warnings.len(),1);
+    }
+    #[test] fn library_finds_nested_books_and_lists_unimported_markdown_folders_without_importing_them() {
+        let dir=tempfile::tempdir().unwrap();
+        let inner=dir.path().join("Projects/Fantasy"); fs::create_dir_all(&inner).unwrap();
+        create_package(&inner,"Deep Book","A","blank","letter").unwrap();
+        fs::create_dir_all(dir.path().join("Drafts/Part 1")).unwrap();
+        fs::write(dir.path().join("Drafts/Part 1/one.md"),"# One\n").unwrap(); fs::write(dir.path().join("Drafts/Part 1/two.md"),"# Two\n").unwrap();
+        fs::write(dir.path().join("loose.md"),"# Loose\n").unwrap();
+        let lib=scan_library(dir.path()).unwrap();
+        assert_eq!(lib.books.len(),1); assert_eq!(lib.books[0].rel,"Projects/Fantasy/deep-book");
+        let c:Vec<(String,usize)>=lib.candidates.iter().map(|c|(c.rel.clone(),c.md_files)).collect();
+        assert_eq!(c,vec![("Drafts".to_string(),2)],"{c:?}");
+        assert!(!dir.path().join("loose.md").with_extension("x").exists());
+        assert!(!dir.path().join("Drafts/book.json").exists()&&!dir.path().join("loose.md").with_extension("json").exists(),"scanning writes nothing");
     }
     #[test] fn publication_preset_has_twelve_unique_packages() {
         let titles:Vec<String>=serde_json::from_str(include_str!("../../templates/sample-series.json")).unwrap();
