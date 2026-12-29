@@ -1,6 +1,6 @@
 # Development Register
 
-Last updated: 2026-12-25 (UTC), at the end of M0.
+Last updated: 2026-12-25 (UTC), after the donor assessment.
 
 ## Approved decisions
 
@@ -11,8 +11,10 @@ All come from the owner's directive, preserved in [DESIGN-BASELINE.md](DESIGN-BA
 | A1 | New application foundation, identifier `com.cindrixgames.imprint`; the earlier DesignCraft-based repository stays untouched |
 | A2 | Svelte 5, Tauri 2, TypeScript, CSS, and Rust where necessary |
 | A3 | Fully offline; no cloud, compulsory accounts, subscriptions or telemetry |
-| A4 | No SQL, SQLite or other databases, including transitive dependencies |
-| A5 | Local files in human-readable formats: Markdown, JSON, YAML |
+| A4 | No SQL, SQLite or other database for Imprint's own application data, project storage, settings or indexing. The system WebView and its internals are explicitly permitted (owner directive 2026-12-25) |
+| A5 | Obsidian-style vault: a project is a folder of Markdown manuscripts, JSON or YAML metadata, CSS themes, image artwork and PDF output (owner directives 2026-12-25) |
+| A8 | The stack is settled: Svelte 5, TypeScript, Tauri 2, Rust where necessary. Electron is not permitted. Not to be reopened (2026-12-25) |
+| A9 | Reuse working code from the owner's earlier Publisher repositories wherever practical; both stay unchanged (2026-12-25) |
 | A6 | Homebrewery is the source foundation, assessed first and never imported whole |
 | A7 | Milestones M0 to M5; only M0 is authorized |
 
@@ -32,25 +34,44 @@ Small and reversible, listed so the owner can object.
 
 | ID | Question | Recommendation |
 | --- | --- | --- |
-| D1 | Approve the renderer approach: the published `marked-hbfm` parser with a thin Imprint layer? | Approve. See [assessment, section 6](research/HOMEBREWERY-ASSESSMENT.md#6-recommendation-needs-owner-approval) |
-| D2 | The system webview contains its own SQLite. Does that fall outside the no-database rule? | Accept it as part of the operating system, and forbid storing Imprint data in it. The alternative is leaving Tauri. See "Database inspection" below |
+| D1 | *Superseded.* The Homebrewery-only approach was approved at 00:56 UTC, then paused by the donor directive. See D8 | See D8 |
+| D2 | *Closed 2026-12-25.* SQLite inside the system webview is permitted by the owner. Not to be investigated further | Nothing to do |
 | D3 | How to handle `expr-eval`, which has unfixed security advisories? | Replace it during M1 with a small arithmetic evaluator or a patched fork, before opening any untrusted manuscript |
 | D4 | What license should this public repository carry? | Owner's choice. Until then it grants no reuse rights |
 | D5 | How should Windows installers provide WebView2? | Bundle the offline installer. Tauri's default downloads WebView2 if it is missing, which needs a connection |
 | D6 | Where will Windows verification run? | An owner machine or a hosted Windows build, arranged before M1 needs PDF results |
+| D8 | Which renderer architecture for M1? | Paged.js preview, marked-hbfm, Blackbox books.rs and editor; see [RENDERER-ASSESSMENT.md](research/RENDERER-ASSESSMENT.md), section 8 |
+| D9 | Vivliostyle is AGPL-3.0. Accept that, or use the MIT Paged.js route? | Use Paged.js, and keep Vivliostyle as a later option only if owner accepts AGPL |
+| D10 | *Closed 2026-12-25.* The owner confirmed that his own Blackbox-Publisher code may be reused and modified in Imprint | Provenance recorded in `docs/inherited/PROVENANCE.md`; no further action |
 | D7 | Which page sizes matter first? | Decide before M1 styles are written; Homebrewery offers US Letter only |
 
 ## Implementation status
 
+*Current as of the Native Windows Acceptance Remediation (2026-12-25). Earlier M0 status lines are kept in the repository history.*
+
 | Item | Status |
 | --- | --- |
-| Documentation set | Complete for M0 |
-| Desktop window, identity, minimal shell | Implemented |
-| Smoke tests | Implemented |
-| Homebrewery assessment | Complete; recommendation awaiting approval |
-| All nine product objectives in the baseline, section 5 | **Not started** |
+| Desktop window, identity, maximize on start | Works on Windows (owner test) |
+| Book create/open, chapters (add, rename, reorder by arrows and drag, remove), Markdown editor, toolbar, table dialog, undo/redo | Works on Windows (owner test) |
+| Safe save, Save All, unsaved-change warnings, external-change detection and reload | Works on Windows (owner test) |
+| Library folder selection, refresh, open books, remembered location | Works on Windows (owner test); Library view reworked, see defect W-04 |
+| Live paginated page preview (Paged.js), source mapping, image tools, Homebrewery-derived syntax and snippets | Verified in Chromium with mocked Tauri; **failed in the Windows app** (defect W-01); fix awaiting owner retest |
+| PDF viewer | Opens existing PDFs |
+| PDF export, PDF engine | Not implemented (WebView2 export is a future task) |
+| Windows acceptance | Not yet accepted |
 
-## Verification evidence
+## Windows acceptance defects (first owner test)
+
+| ID | Defect | Root cause | Correction | Evidence | Status |
+| --- | --- | --- | --- | --- | --- |
+| W-01 | Pages pane blank; "Cannot read properties of null (reading 'insertRule')" | Tauri adds a nonce or hash to `style-src` when a page has inline styles; WebView2 then ignores `'unsafe-inline'`, the `<style>` elements Paged.js creates get no style sheet (`sheet` is null) and `insertRule` fails. Reproduced in Chromium with a nonce CSP. Not yet observed in WebView2 itself | `dangerousDisableAssetCspModification: ["style-src"]`; inline styles removed from the frame page; plain diagnostic if styles are blocked; Render is now a manual page refresh | `scripts/e2e-csp.cjs` (Chromium, nonce CSP reproduces, real CSP renders, empty stylesheet renders); `tests/preview-csp.test.ts`; native WebView2 check in CI (`NATIVE-CHECK.txt` in the artifact) | Fix awaiting owner retest |
+| W-02 | Chapter actions clipped; no visible remove | Actions sat on the label line and were hidden until hover; the panel clips overflow | Actions on their own always-visible line per chapter | Chromium at 1000 px wide: 12 of 12 buttons inside the panel | Fixed in mocked run; owner retest |
+| W-03 | Renaming changed only the title, not the file | Rename only edited `book.json` | `rename_section`: sanitised, unique, reserved-name-safe, case-only safe, manifest and Markdown links updated, no overwrite, rolled back if the manifest write fails | 4 new Rust tests | Fixed; owner retest. Limit: only Markdown `](path)` links are rewritten; other mentions are reported |
+| W-04 | Library interface "not working as expected" (no specific symptom) | Not reproduced. Observed: the sidebar Library buttons were unlabelled icons that went to the dashboard, where the book list is below the action cards (scrollbars are hidden) | Dedicated Library view (nav item and every Open Library button) | Chromium: book card visible without scrolling | Needs owner confirmation of the original symptom |
+| W-05 | Notification "Setting changed outside Imprint and was reloaded" (chapter name unverified) | The name comes from the chapter list by path; no defect found | Added a test: right chapter named after reordering; a dirty chapter is never reloaded and shows a conflict banner | `tests/app-save.test.ts` | No defect confirmed |
+| W-06 | Image syntax and breaks in fenced code treated as real | The preprocessor ran on the whole text | Fences and inline code are left literal | `tests/preview-render.test.ts` | Fixed |
+
+## Verification evidence (M0, historical)
 
 Environment: Ubuntu 24.04 x86-64 container, Node.js 22.24.0, Rust 1.97.0, WebKitGTK 2.52.6,
 Tauri 2.13.1, Svelte 5.63.0.
@@ -69,6 +90,8 @@ Tauri 2.13.1, Svelte 5.63.0.
 
 ### Database inspection
 
+*Superseded in scope by the owner's directive of 2026-12-25: only Imprint's own dependencies and storage are restricted. The webview notes below are kept as evidence.*
+
 - **Application dependencies:** `package-lock.json` and `Cargo.lock` contain no known
   database packages. `Cargo.lock` covers all platforms, including Windows. This is
   repeated by `tests/dependencies.test.ts`.
@@ -86,3 +109,30 @@ Tauri 2.13.1, Svelte 5.63.0.
 - Startup on a physical display; a virtual display was used, with WebKit's process sandbox
   turned off because the container does not support it.
 - Accessibility, high-DPI and multi-monitor behavior.
+
+
+### Current verification override — 2026-12-25
+Windows portable launch and owner manuscript persistence tests passed; live preview at d3ade64 renders styled content but fails viewport fit and remount. Targeted lifecycle/zoom repair authorized; native interactive acceptance pending. Historical Windows-unverified statements above refer to the initial shell, not current builds.
+
+
+### Renderer consolidation — owner approved, in progress
+Paged.js sole active composition controller; frontend and Rust legacy PDF command retirement checkpoint. Dependency lockfile, archived script disposition, native testing and regression closure remain pending. PDF export separate and unavailable. No portable package authorized.
+
+
+### Remediation Package 02 — native artwork, editing and chapter validation (2026-12-26)
+Baseline 0afbba3 on PR 1 (unmerged). Detail, method and matrix: `docs/REMEDIATION-PACKAGE-02.md`.
+
+| Item | Status |
+| --- | --- |
+| Artwork Library on the real Windows file system (import, drop, duplicates, insert, replace usages, remove placement, delete to `.imprint-trash`, recovery, shared and publication libraries, gallery/list, search, sort, categories, usage) | Self-verified (native WebView2 on a CI Windows runner, real disk checks). Not independently verified, not owner accepted |
+| Persistence across a real restart (library, shared folder, view mode, sort, category, picture placement) | Self-verified (native, two launches). After finding RP02-IV-01 the restart launch no longer re-seeds the settings; run 51896512146, 142 passed |
+| Selection, resize handles, drag between columns and pages, undo/redo, captions, Markdown authoritative | Self-verified (native) |
+| Chapter mode: insert, reorder, remove, early edit, page size, margins, captions, column and page breaks, spanning table, whole-book numbering | Self-verified (native: per-chapter start pages and totals equal a whole-book render) |
+| `\pagebreak` and `\column` without blank lines | Implemented; unit (`tests/breaks.test.ts`), Chromium (`scripts/e2e-breaks.cjs`) and native evidence |
+| Defect N-01: preview pane collapsed to 20 px under a tall Picture Format toolbar | Fixed in `src/app.css`; found by the native run |
+| Independent picture height | Deferred (unchanged) |
+| Cross-chapter drag in chapter mode | Not possible by design (one chapter on screen) |
+| Native 300-350 page benchmark | Not done (120-page native and 270-page Chromium results stand) |
+| PR 1 mergeability | Conflict with main resolved 2026-12-26 by merge eb3189b keeping the superset workflow; automatic PR checks verified (run 51893257113). PR remains unmerged |
+| Independent verification (Atlas), manual Windows acceptance (Jay) | Not done |
+| RP02-IV-01 (Atlas): restart phase re-seeded library/shared settings | Resolved in the validation build (d80c30e, f1f9a9b); rerun passed; awaiting Atlas's re-check |

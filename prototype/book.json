@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "prototype",
+  "title": "Cindrix Imprint — Publishing Proof",
+  "css": "book.css",
+  "sections": [
+    {
+      "path": "manuscript/title.md",
+      "type": "title"
+    },
+    {
+      "path": "manuscript/chapter.md",
+      "type": "chapter"
+    },
+    {
+      "path": "manuscript/reference.md",
+      "type": "chapter"
+    }
+  ]
+}

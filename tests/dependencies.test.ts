@@ -37,3 +37,8 @@ test.each([
   expect(packages.length).toBeGreaterThan(0);
   expect(packages.filter((name) => prohibited.test(name))).toEqual([]);
 });
+
+// Retired renderer must not return to the active dependency graph.
+test("Vivliostyle is absent from active npm dependencies", () => {
+  expect(npmPackages().filter(name => /vivliostyle/i.test(name))).toEqual([]);
+});

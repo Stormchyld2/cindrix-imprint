@@ -1,0 +1,27 @@
+{
+  "directories": [
+    "manuscript/front-matter",
+    "manuscript/chapters",
+    "manuscript/appendices",
+    "manuscript/back-matter",
+    "artwork/covers",
+    "artwork/backgrounds",
+    "artwork/illustrations",
+    "artwork/frames",
+    "artwork/logos",
+    "exports/digital",
+    "exports/print"
+  ],
+  "sections": [
+    {
+      "path": "manuscript/front-matter/01-title.md",
+      "type": "title",
+      "content": "# {{title}}\n\n{{author}}\n"
+    },
+    {
+      "path": "manuscript/chapters/01-introduction.md",
+      "type": "chapter",
+      "content": "# Introduction\n\nBegin writing here.\n"
+    }
+  ]
+}

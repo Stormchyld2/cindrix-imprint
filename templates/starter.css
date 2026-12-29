@@ -1,0 +1,6 @@
+/* Provisional starter; approved artwork not included. */
+@page { size: {{pageSize}}; margin: 0.75in; }
+body { font: 10.5pt/1.45 serif; color: #202020; }
+h1 { font: bold 25pt/1.15 sans-serif; color: #9e2025; }
+h2,h3 { font-family: sans-serif; break-after: avoid; }
+p { orphans: 3; widows: 3; }

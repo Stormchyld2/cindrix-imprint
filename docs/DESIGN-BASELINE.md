@@ -8,6 +8,32 @@ It is the source of truth for scope and direction. Change it only with explicit
 owner approval, and record each approved change in
 [DEVELOPMENT-REGISTER.md](DEVELOPMENT-REGISTER.md).
 
+> **Superseding directive, 2026-12-25 (UTC), owner, "Final Architecture Clarification".**
+> Sections 1 to 13 below are the original directive of that day, preserved as issued. Where
+> they conflict with this note, this note governs, and the conflicting wording is **not** an
+> active requirement.
+>
+> - The technology stack in section 3 is approved and settled: Svelte 5, TypeScript, Tauri 2,
+>   Rust where necessary, Markdown, JSON, YAML where appropriate, CSS and local filesystem
+>   storage. Do not reopen it.
+> - Application storage is a portable, human-readable, folder-based project comparable to an
+>   Obsidian vault. Manuscripts are Markdown, metadata and configuration are JSON or YAML,
+>   themes are CSS, artwork is ordinary image files, and generated publications are ordinary
+>   PDF files.
+> - The SQL, SQLite and database prohibition in section 3 applies to Imprint's own application
+>   data, manuscript management, project storage, settings, indexing and persistence. It does
+>   not apply to the internals of required system components: Tauri's system WebView, including
+>   its internal SQLite and Chromium-based WebView2 on Windows, is explicitly permitted. SQL or
+>   SQLite must not be added to Imprint's own architecture. The vault refers to filesystem
+>   organization only, not Obsidian's code or runtime.
+> - Required rendering-engine dependencies are judged on offline operation and compatibility.
+>   Internal database use by them is not by itself grounds for rejection.
+> - Replacing Tauri with Electron is not permitted.
+> - A supplemental directive of the same day orders the existing Publisher repositories
+>   (Blackbox-Publisher first, then Cindrix-Publisher) to be assessed as code donors, with both
+>   left unchanged. Reuse of working code takes priority over rewriting it. No M1 integration
+>   begins until the owner approves the resulting assessment.
+
 ---
 
 ## 1. Project Identity
@@ -52,7 +78,7 @@ This is a new application foundation. It supersedes the previous DesignCraft-bas
 
 The application must operate fully offline.
 
-SQL, SQLite, SQL-backed indexes, database engines and database-dependent persistence are prohibited, including transitive dependencies.
+SQL, SQLite, SQL-backed indexes, database engines and database-dependent persistence are prohibited, including transitive dependencies. *(Scope narrowed by the superseding note above: this applies to Imprint's own application data, not to the internals of required system components.)*
 
 Use human-readable, portable file formats wherever practical.
 
@@ -295,7 +321,7 @@ For M0:
 - Run the frontend build.
 - Run Rust and Tauri checks where supported.
 - Verify application startup where the environment permits.
-- Inspect dependency trees for prohibited database dependencies.
+- Inspect dependency trees for prohibited database dependencies. *(Imprint's own dependencies; see the superseding note.)*
 - Identify all untested platforms and environmental limitations.
 
 Do not claim Windows verification unless an actual Windows build or test was performed.

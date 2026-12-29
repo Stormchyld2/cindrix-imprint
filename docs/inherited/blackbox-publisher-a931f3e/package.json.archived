@@ -1,0 +1,38 @@
+{
+  "name": "blackbox-publisher",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build:pdf": "vivliostyle build",
+    "preview": "vivliostyle preview",
+    "test": "node --test",
+    "dev": "vite",
+    "build": "vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json"
+  },
+  "dependencies": {
+    "@vivliostyle/cli": "11.6.0",
+    "svelte": "^5.0.0",
+    "@tauri-apps/api": "^2.0.0",
+    "lucide-svelte": "^0.468.0",
+    "codemirror": "^6.0.1",
+    "@codemirror/state": "^6.5.0",
+    "@codemirror/view": "^6.36.0",
+    "@codemirror/lang-markdown": "^6.3.0",
+    "@codemirror/lang-css": "^6.3.0",
+    "@codemirror/theme-one-dark": "^6.1.0",
+    "@codemirror/commands": "^6.8.0",
+    "@codemirror/search": "^6.5.0",
+    "pdfjs-dist": "^5.4.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.0.0",
+    "vite": "^8.0.0",
+    "typescript": "^5.9.0",
+    "svelte-check": "^4.0.0"
+  }
+}

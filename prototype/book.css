@@ -1,0 +1,19 @@
+/* Temporary layout fixture, not approved artwork or print specification. */
+@page {
+  size: letter;
+  margin: 0.75in;
+  @bottom-center { content: counter(page); font: 9pt sans-serif; }
+}
+@page :left { margin-left: 0.65in; margin-right: 0.9in; }
+@page :right { margin-left: 0.9in; margin-right: 0.65in; }
+@page title { @bottom-center { content: none; } }
+body { font: 10.5pt/1.45 serif; color: #202020; }
+body:has(.title-page) { page: title; }
+.title-page { text-align: center; padding-top: 2in; }
+body:not(:has(.title-page)) { column-count: 2; column-gap: 0.3in; }
+h1 { column-span: all; font: bold 25pt/1.15 sans-serif; color: #9e2025; }
+h2, h3 { font-family: sans-serif; break-after: avoid; }
+p { orphans: 3; widows: 3; }
+table { border-collapse: collapse; width: 100%; font-size: 9pt; }
+th, td { border-bottom: 1px solid #999; padding: 4pt; text-align: left; }
+.statblock, .callout { border: 1pt solid #9e2025; padding: 8pt; margin: 10pt 0; break-inside: avoid; }

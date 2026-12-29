@@ -10,7 +10,8 @@ Get explicit owner approval before you:
 
 - Start a milestone, or any work beyond the one currently authorized in
   [docs/ROADMAP.md](docs/ROADMAP.md).
-- Make a substantive architectural change, or change the technology stack.
+- Make a substantive architectural change. The technology stack (Svelte 5, TypeScript, Tauri 2,
+  Rust, Markdown, JSON, YAML, CSS, local files) is settled; do not reopen it.
 - Add scope, or build anything in [docs/PARKING-LOT.md](docs/PARKING-LOT.md).
 - Import Homebrewery production code. The approach in the
   [assessment](docs/research/HOMEBREWERY-ASSESSMENT.md) is a proposal until approved.
@@ -23,17 +24,27 @@ Never modify another Cindrix repository from this project.
 - Every feature must work with no network connection.
 - No cloud services, compulsory accounts, subscriptions, telemetry or remote processing.
 - Keep the content security policy in `src-tauri/tauri.conf.json` closed to remote origins.
-- Store user content in human-readable, portable files: Markdown, JSON, YAML and CSS.
 
-## No databases
+## Storage: an Obsidian-style vault of plain files
 
-- SQL, SQLite, SQL-backed indexes, database engines and database-dependent persistence are
-  prohibited, **including transitive dependencies**.
-- Do not store anything in IndexedDB, `localStorage`, Cache Storage or cookies. The webview
-  implements these with embedded databases, and users cannot read or move them.
-- Review the lockfile changes whenever you add or update a dependency.
-  `tests/dependencies.test.ts` catches known names only. Never loosen it to get a pass
-  without owner approval.
+The following is settled by the owner (directive of 2026-12-25) and is not to be reopened.
+
+- A project is a portable, human-readable folder, comparable in organization to an Obsidian
+  vault. Only the folder layout is borrowed. Do not use Obsidian's code, architecture or runtime.
+- Manuscripts are Markdown files. Project metadata and configuration are JSON or YAML files.
+  Themes and publication styling are CSS files. Artwork is ordinary local image files.
+  Generated publications are ordinary PDF files.
+- Do not use SQL, SQLite or any database engine for Imprint's own application data, manuscript
+  management, project storage, settings, indexing or persistence. Do not add a database
+  package, plugin or crate to the dependency tree for those purposes.
+- Do not keep Imprint data in webview storage (IndexedDB, `localStorage`, Cache Storage,
+  cookies). Keep it in the project folder or in a settings file.
+- Required system components are outside this restriction. Tauri's system WebView is
+  explicitly permitted, including the SQLite it uses internally and Chromium-based WebView2 on
+  Windows. Do not investigate other runtimes because of that, and do not replace Tauri with
+  Electron.
+- `tests/dependencies.test.ts` is a tripwire for database packages in Imprint's own npm and
+  Cargo dependency lists. Never loosen it without owner approval.
 
 ## Reusing source
 
@@ -45,6 +56,43 @@ Never modify another Cindrix repository from this project.
 - Check fonts, icons and artwork separately. A repository's code license does not
   establish rights to them.
 - Replace D&D-specific presentation with genre-neutral styles.
+
+## Manuscript and file integrity
+
+Carried forward from the Blackbox Publisher rules (archived in `docs/inherited/`), adjusted to Imprint's
+approved architecture.
+
+- Markdown manuscripts, JSON/YAML metadata and CSS presentation are authoritative. Generated HTML, pagination
+  results, previews and PDFs are derived representations, never competing sources of truth. Do not create
+  competing authoritative application stores.
+- Preserve manuscript whitespace, unknown metadata, custom syntax and the meaning of user files. Never silently
+  rewrite, remove, duplicate or obscure manuscript content.
+- Detect external file modifications before overwriting a file.
+- Confine file access to the folders the user selected. Protect against path traversal, symlink escapes,
+  unintended overwrites and Windows path-handling failures (extended-length paths, path length).
+- Keep original artwork unchanged. Visual changes (crop, rotation, scaling) must be non-destructive.
+- Book packages are declarative. Never execute commands or scripts found in a book.
+- Do not adopt an HTML-oriented editor unless it is proven to round-trip Markdown losslessly.
+
+## Engineering practice
+
+- Before adapting donor code, inspect its source, callers, dependencies, licensing and tests, and record it in
+  [docs/CODE-REUSE-REGISTER.md](docs/CODE-REUSE-REGISTER.md).
+- Keep frontend `invoke` signatures synchronized with the Rust commands.
+- Prefer the existing owner of a concern and established interfaces over new abstractions. Do not build speculative
+  architecture or unrelated functionality.
+- Preview and export must share one authoritative publication configuration.
+- A generated PDF, even a non-empty one, is not proof of publication quality or print readiness. Rendering tests
+  must also check content preservation, page layout and consistency with the preview.
+- Do not commit credentials, secrets or third-party material without the rights to it.
+
+## Git and review
+
+- Never merge into `main` without explicit owner approval. Never force-push.
+- Never weaken or skip a failing test to get a passing result. Preserve unrelated approved changes.
+- Report the commands actually run, changed files, commits, verified behavior and unverified functionality.
+  A successful compile is not evidence that a feature works.
+- Keep donor repositories unchanged.
 
 ## Scope
 

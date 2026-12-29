@@ -1,0 +1,20 @@
+name: Publishing prototype
+on: [push, pull_request]
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install
+      - run: npm test
+      - run: mkdir -p exports
+      - run: npm run build:pdf
+      - run: test -s exports/prototype.pdf
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prototype-pdf
+          path: exports/prototype.pdf
+          if-no-files-found: error
