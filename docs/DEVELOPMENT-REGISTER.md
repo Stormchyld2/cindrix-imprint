@@ -136,3 +136,7 @@ Baseline 0afbba3 on PR 1 (unmerged). Detail, method and matrix: `docs/REMEDIATIO
 | PR 1 mergeability | Conflict with main resolved 2026-12-26 by merge eb3189b keeping the superset workflow; automatic PR checks verified (run 51893257113). PR remains unmerged |
 | Independent verification (Atlas), manual Windows acceptance (Jay) | Not done |
 | RP02-IV-01 (Atlas): restart phase re-seeded library/shared settings | Resolved in the validation build (d80c30e, f1f9a9b); rerun passed; awaiting Atlas's re-check |
+
+### 2026-12-29 — Owner-wide AMF activation
+
+Jay authorized adding AMF to existing agent instruction files. `AGENTS.md` amendments: `main` — `7da7ec9f73b578f85ea5b9f18775a7cf0090a3e0`; `claude/project-thread-0o86qv` — `1f99cb5ad573e1aa949c13681de6fd8d265d107f`; `feature/pdf-export` — `0a19d569f1b41a34857188fdfd5812921f2b48ff`. AMF authority consulted at `efc82b5495dadb77e9c849c069a046a71e459f5b` (AGENTS.md, AMF.md, AMF-REGISTER.json, BCR-0001–0004); original instructions retained and exact amended file read back. Documentation only; behavioral compliance and software tests not verified. Existing Imprint design, scope and outstanding acceptance gates unchanged; no runtime network requirement or implementation work authorized.
