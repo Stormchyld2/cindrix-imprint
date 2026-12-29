@@ -142,3 +142,7 @@ Baseline 0afbba3 on PR 1 (unmerged). Detail, method and matrix: `docs/REMEDIATIO
 
 ### IMP-007 — manuscript discovery and import (2026-12-27, branch feature/pdf-export, PR 2 unmerged)
 Detail: `docs/MANUSCRIPT-IMPORT.md`. Implemented: read-only recursive discovery, import that adds only `book.json` and `.imprint/book.css`, per-document relative picture resolution (preview, PDF, Word, print readiness), nested library scan with not-yet-imported folders, visible refresh/scan reports, dialogs parented to the window with "Stop waiting". Self-verified: cargo (47), vitest (105), Chromium (mocked), native Windows run recorded in the development log. Not independently verified; not owner accepted. Open: owner acceptance with the owner's own publication folder; native folder/file dialogs are not script-drivable.
+
+### 2026-12-29 — Owner-wide AMF activation
+
+Jay authorized adding AMF to existing agent instruction files. `AGENTS.md` amendments: `main` — `7da7ec9f73b578f85ea5b9f18775a7cf0090a3e0`; `claude/project-thread-0o86qv` — `1f99cb5ad573e1aa949c13681de6fd8d265d107f`; `feature/pdf-export` — `0a19d569f1b41a34857188fdfd5812921f2b48ff`. AMF authority consulted at `efc82b5495dadb77e9c849c069a046a71e459f5b` (AGENTS.md, AMF.md, AMF-REGISTER.json, BCR-0001–0004); original instructions retained and exact amended file read back. Documentation only; behavioral compliance and software tests not verified. Existing Imprint design, scope and outstanding acceptance gates unchanged; no runtime network requirement or implementation work authorized.
