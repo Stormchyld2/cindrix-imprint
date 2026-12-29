@@ -86,3 +86,7 @@ Tauri 2.13.1, Svelte 5.63.0.
 - Startup on a physical display; a virtual display was used, with WebKit's process sandbox
   turned off because the container does not support it.
 - Accessibility, high-DPI and multi-monitor behavior.
+
+### 2026-12-29 — Owner-wide AMF activation
+
+Jay authorized adding AMF to existing agent instruction files. `AGENTS.md` amendments: `main` — `7da7ec9f73b578f85ea5b9f18775a7cf0090a3e0`; `claude/project-thread-0o86qv` — `1f99cb5ad573e1aa949c13681de6fd8d265d107f`; `feature/pdf-export` — `0a19d569f1b41a34857188fdfd5812921f2b48ff`. AMF authority consulted at `efc82b5495dadb77e9c849c069a046a71e459f5b` (AGENTS.md, AMF.md, AMF-REGISTER.json, BCR-0001–0004); original instructions retained and exact amended file read back. Documentation only; behavioral compliance and software tests not verified. Existing Imprint design, scope and outstanding acceptance gates unchanged; no runtime network requirement or implementation work authorized.
